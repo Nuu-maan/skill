@@ -27,7 +27,8 @@ How to read a plan and write it into `house.html`. Names in capitals are constan
 ## Structure
 
 ```js
-const HOME = { title: 'Two-bedroom flat', facts: '2 bed · 1 bath · 1 kitchen', layout: '2 bed · 1 bath' };
+const HOME = { title: 'Two-bedroom flat', facts: '2 bed · 1 bath · 1 kitchen', layout: '2 bed · 1 bath',
+  kind: 'apartment', level: 2 }; // "Whole Apartment", two floors above the garden
 
 const WALLS = [ // x0, y0, x1, y1, openings
   [100,100,916,117,[win(200,420,.6,2.2,1,1)]],   // top wall, window from x 200 to 420
@@ -50,12 +51,12 @@ A wall is a rectangle. Its long side decides the direction. Openings use the sam
 | Constant | Format |
 |---|---|
 | `LEAVES` | Open door leaves: `[hinge x, hinge y, 'n'/'e'/'s'/'w', width in metres]`. The letter is the way the open leaf points. Width is .85 if left out. |
-| `ROOMS` | `['Name', x0, y0, x1, y1]`, inside the walls. Use two entries with the same name for an L-shaped room. Put "porch" in the name of outdoor areas, so they don't count as floor area. |
+| `ROOMS` | `['Name', x0, y0, x1, y1]`, inside the walls. Use two entries with the same name for an L-shaped room. Outdoor areas need porch, terrace, balcony, patio, deck, veranda or loggia in the name, so they don't count as floor area. |
 | `OAK`, `TILE` | Floor rectangles: wood and tile. Run them under the walls and leave no gaps in doorways. |
-| `PORCH` | Outdoor floors. Can be `[]`. |
+| `PORCH` | Outdoor floors: porches, terraces, balconies. Can be `[]`. |
 | `RAILS` | Invisible barriers: around porches, and just outside an open front door |
 | `RUGS` | Large rugs, so their color reaches the bounced light. Can be `[]`. |
-| `START` | Where Walk begins: `[x, y, look x, look y, look height]`. Must be on free floor. |
+| `START` | Where Walk begins: `[x, y, look x, look y, look height]`. Must be on free floor, well inside one room. |
 
 ## Lamps
 
@@ -102,6 +103,8 @@ Sizes are in metres. Multiply plan units by `P` to get metres: `sofa(188 * P, 66
 | `PI` | up the page |
 | `PI / 2` | right |
 | `-PI / 2` | left |
+
+`railing(x0, y0, x1, y1)` puts a glass railing along one edge of a balcony or terrace, in plan units. It also stops you from walking off, so that edge needs no entry in `RAILS`. Every balcony above the ground needs one.
 
 A piece against the top wall uses turn 0, with its centre half its depth away from the wall.
 
@@ -155,7 +158,7 @@ Leave at least .6 m of walking space beside beds and tables, .9 m in front of ki
 
 A panel is `{ title, value, unit, dec, cap, chart, foot, tags, fx }`. Chart types: `['line', values, labels]`, `['bars', values from 0 to 1, labels, highlighted index, numbers on top]`, `['seats']` (six seats), `['tri', tri, leg]`, `['radar', zones]`.
 
-`tags` are labels in the 3D scene: `[x, y, height, 'Title', 'Detail']`. The list of rooms per step at the top of `panels()` must match your steps. Remove the kitchen triangle or the seating panel if the plan has neither, but keep the `TRI` constant, which the engine reads.
+`tags` are labels in the 3D scene: `[x, y, height, 'Title', 'Detail']`. Point them at the middle of the thing they name, low down. The list of rooms per step at the top of `panels()` must match your steps. Remove the kitchen triangle or the seating panel if the plan has neither, but keep the `TRI` constant, which the engine reads.
 
 `ZONES` groups the rooms for the radar chart at the end. Use three to eight zones.
 
@@ -169,4 +172,6 @@ A panel is `{ title, value, unit, dec, cap, chart, foot, tags, fx }`. Chart type
 | A room is white | Lamp too strong for a small room |
 | A wrong room name near a wall | Room rectangles overlap or leave a large gap |
 | Furniture grows with the wrong room | Its centre is outside its room's rectangle |
+| `view not blocked` fails | The camera in `VIEWS` or `START` stands right in front of a door leaf, wall or tall cabinet |
+| `has a lamp` fails | That room would be black in the evening. Add a lamp inside its rectangle. |
 | You can walk outside | The front door has no barrier in `RAILS` |

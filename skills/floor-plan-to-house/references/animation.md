@@ -57,21 +57,21 @@ Rooms that are not built yet are drawn in additive blue, with bright top edges a
 
 - Moves use a strong ease-in-out; arrivals use a strong ease-out. Nothing uses linear motion except the slow drift.
 - Parts are joined by a zoom blur: the camera dives in for .26 s, cuts, and settles for .7 s. The blur hides the cut.
-- Distances scale with the house (`BIG`) and with narrow windows (`narrow`).
+- Distances scale with the house (`BIG`) and with narrow windows (`narrow`). On tall screens, `far()` fits the whole house between the text above and the panel below.
 
 ## On-screen text
 
 Text is HTML over the canvas. Entrances are CSS animations, so they stay smooth while the GPU is busy. Each part has one entrance: number, name, subtitle, figures, each about .1 s after the last.
 
 - Numbers count up with the chart next to them.
-- Labels in the scene are placed by projecting a 3D point every frame. They move with `transform` only.
+- Labels in the scene are placed by projecting a 3D point every frame. They move with `transform` only. `settle()` puts each one in the first free place (above, above left, below, below left), clear of the text, the panel and the other labels.
 - Charts are drawn on a small canvas by `chart()`, with a progress value from 0 to 1.
 
 Keep text short enough to read in its part: a name, a subtitle of two or three words, at most three figures.
 
 ## Light and glow
 
-The presentation has its own exposure, bloom and color levels. Real materials are darkened there so that only edges and holograms glow. If finished rooms look hazy or white, lower that style's exposure in `show()` or the room's lamps. Don't raise the bloom threshold first.
+The presentation has its own exposure, bloom and color levels. Real materials are darkened there and capped below the glow level, so sunlit white surfaces keep their detail and only lamps, edges and holograms glow. If finished rooms look hazy or white, lower that style's exposure in `show()` or the room's lamps. Don't raise the bloom threshold first.
 
 ## Reduced motion
 

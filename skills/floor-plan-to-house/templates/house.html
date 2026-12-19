@@ -49,7 +49,7 @@
   .h-panel dl { display:grid; grid-template-columns:repeat(3,auto); gap:10px; margin:14px 0 0; } .h-panel dl:empty { display:none; } .h-panel dt { font-size:12px; color:#9db7d6; } .h-panel dd { margin:2px 0 0; font-size:15px; color:#fff; white-space:nowrap; }
   #hTags > div { position:absolute; left:0; top:0; } #hTags > div > div { position:absolute; white-space:nowrap; text-align:center; transform:translate(-50%,-50%); font-size:13px; line-height:1.25; color:#fff; } #hTags span { display:block; font-size:12px; color:#bfe0ff; }
   #hTags .h-tag::before { content:""; position:absolute; left:-4px; top:-4px; width:8px; height:8px; border-radius:50%; background:#fff; box-shadow:0 0 12px 3px var(--acc); } #hTags .h-tag::after { content:""; position:absolute; left:0; bottom:0; width:1px; height:44px; background:linear-gradient(0deg,var(--acc),#fff); transform-origin:0 100%; animation:draw .4s .5s var(--e) both; }
-  #hTags .h-tag > div { transform:none; left:0; bottom:44px; padding:5px 10px; text-align:left; background:#030a1ae6; border-left:2px solid var(--acc); animation:wipe .45s .75s var(--e) both; } .h-dim > div { padding:2px 8px; background:#01030b; }
+  #hTags .h-tag.low::after { bottom:auto; top:0; transform-origin:0 0; } #hTags .h-tag.low > div { bottom:auto; top:44px; } #hTags .h-tag > div { transform:none; translate:var(--dx,0) 0; left:0; bottom:44px; padding:5px 10px; text-align:left; background:#030a1ae6; border-left:2px solid var(--acc); animation:wipe .45s .75s var(--e) both; } .h-dim > div { padding:2px 8px; background:#01030b; }
   #hFinal { position:absolute; left:0; right:0; top:50%; text-align:center; transform:translateY(-50%); opacity:0; transition:opacity .45s ease-out; color:#fff; font-size:clamp(40px,6.4vw,104px); font-weight:600; letter-spacing:-.02em; line-height:1; padding:.5em 0; text-shadow:0 0 34px #4ea7ff; background:linear-gradient(90deg,transparent,#01030bb0 25% 75%,transparent); } #hFinal.on { opacity:1; } #hSide, #hHead { transition:opacity .35s ease-out; } .closing #hSide, .closing #hHead { opacity:0; }
   #hFinal span { display:block; margin-top:14px; font-size:clamp(14px,1.4vw,20px); font-weight:500; letter-spacing:0; color:#cfe4ff; }
   #hBar { position:absolute; left:0; right:0; bottom:0; height:3px; background:#4fb8ff; transform:scaleX(0); transform-origin:0 50%; } #skip { position:absolute; right:34px; bottom:26px; pointer-events:auto; font:inherit; color:#fff; background:#0a1730d9; border:1px solid #47658f; border-radius:8px; padding:10px 18px; cursor:pointer; transition:transform .14s ease-out; } #skip:active { transform:scale(.97); } #skip:focus-visible { outline:3px solid #ffb45c; outline-offset:2px; }
@@ -77,7 +77,7 @@
 </nav>
 <section id="hud" aria-label="Presentation">
   <div class="h-top"><div><b id="hTitle"></b><span id="hFacts"></span></div><div><b id="hStep"></b><span id="hNote"></span></div></div>
-  <div id="hTags"></div><div id="hFinal">From Plan to Home<span>Floor plan to finished house</span></div><div id="hHead"></div><div id="hSide"></div><div id="hBar"></div><button id="skip">Skip</button>
+  <div id="hTags"></div><div id="hFinal">From Plan to Home<span id="hDone"></span></div><div id="hHead"></div><div id="hSide"></div><div id="hBar"></div><button id="skip">Skip</button>
 </section>
 <div id="load" role="status">Furnishing the house…</div>
 <script>
@@ -101,7 +101,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 /* ───────────── The plan. Coordinates are in plan units: 24 units = 1 ft, x to the right, y down, everything at least 60 from 0.
    Search this file for "PLAN:" to find every part written by hand for one house. All other sizes follow from WALLS and the floors. ───────────── */
 // PLAN: name and facts shown on screen
-const HOME = { title: 'Three-bedroom home', facts: '3 bed · 3 bath · 1 kitchen', layout: '3 bed · 3 bath' };
+const OUTDOOR = /porch|terrace|balcon|patio|deck|veranda|loggia/i; // rooms with these words in the name don't count as floor area
+const HOME = { title: 'Three-bedroom home', facts: '3 bed · 3 bath · 1 kitchen', layout: '3 bed · 3 bath', kind: 'house', level: 0 }; // kind: house, apartment, cabin …  level: floors above the ground
 const P = 0.3048 / 24, H = 9 * 0.3048, EYE = 1.6, PI = Math.PI;
 const X = px => (px - CX) * P, Z = py => (py - CY) * P;
 const win = (a, b, s, h, ins, cur) => ({ a, b, s, h, ins, cur, k: 'w' });
@@ -134,7 +135,7 @@ const PORCH = [[713,1155,1015,1347],[107,1132,328,1322]];
 const RAILS = [[713,1347,1030,1360],[1015,1155,1030,1360],[92,1132,107,1335],[92,1322,328,1335]]; // invisible porch edges, so you cannot walk off the model
 const RUGS = [[845,780,1093,972]]; // large rugs that tint the bounced light
 const START = [850,697,1000,1010,.95]; // Walk begins at x, y looking at x, y, height
-const SPAN = [...WALLS, ...OAK, ...TILE, ...PORCH], B = [0, 1, 2, 3].map(i => Math[i < 2 ? 'min' : 'max'](...SPAN.map(r => r[i]))); // outer edges of the house
+const edges = list => [0, 1, 2, 3].map(i => Math[i < 2 ? 'min' : 'max'](...list.map(r => r[i]))), B = edges([...WALLS, ...OAK, ...TILE, ...PORCH]), OUT = edges(WALLS); // outer edges with and without porches
 const CX = B[0] + B[2] >> 1, CY = B[1] + B[3] >> 1, BIG = Math.max(Math.hypot(B[2] - B[0], B[3] - B[1]) / 1750, (B[2] - B[0]) / 1230); // centre, and size compared with the house the cameras were tuned on; wide houses count as bigger so they stay clear of the side panels
 const LAMPS = [ // x, height, y, strength, 1 = ceiling spot
   [541,1.5,793,4],[520,2.5,1240,4.5,1],[575,2.5,1060,2.6,1],[1112,1.5,1012,4.5],[826,1.02,1012,2.6],[940,2.5,860,3.4,1],
@@ -379,7 +380,8 @@ function lit(mat, through = 0) { // adds the baked light to a standard material;
         float real=item?smoothstep(0.,.4,vFx.y):shown(vGP,s), l=s<${STEPS.length}?uLit[s]:.4;
         if(shell&&real<=0.) discard;
         vec3 holo=item?vec3(.012,.2,1.):vec3(.002,.035,.3); holo=holo*(.55+.45*l)+vec3(.06,.45,1.)*popGlow(vGP)*.7;
-        gl_FragColor.rgb=mix(holo*.7,gl_FragColor.rgb*l*.4,real); if(!item) gl_FragColor.rgb+=uAcc*real*(1.-real)*3.;
+        vec3 lookup=gl_FragColor.rgb*l*.4; float peak=max(lookup.r,max(lookup.g,lookup.b)); if(peak>.42&&totalEmissiveRadiance.r<.01) lookup*=(.42+.3*(1.-exp((.42-peak)/.3)))/peak; // never bright enough to glow
+        gl_FragColor.rgb=mix(holo*.7,lookup,real); if(!item) gl_FragColor.rgb+=uAcc*real*(1.-real)*3.;
         if(cut&&shell) gl_FragColor.rgb=uAcc*(vGP.y>.085||gN.y>.5?1.6:.3);
       }`);
   };
@@ -419,7 +421,7 @@ class Kit {
   // Solid volume for light and for walking into. cls 0 only blocks walking, pass = true only blocks light.
   solid(cls, w, h0, h1, d, x = 0, z = 0, pass) {
     const b = new T.Box3(new T.Vector3(x - w / 2, h0, z - d / 2), new T.Vector3(x + w / 2, h1, z + d / 2)).applyMatrix4(this.M), v = [...b.min.toArray(), ...b.max.toArray()];
-    if (cls) this.boxes.push([...v, cls]); if (!pass && h0 < 1.4) this.col.push([v[0], v[2], v[3], v[5]]);
+    if (cls) this.boxes.push([...v, cls]); if (!pass && h0 < 1.4) this.col.push([v[0], v[2], v[3], v[5], v[4]]); // the last number is the height
   }
   shade(w, d, x = 0, z = 0, y = .005) { this.put('blob', new T.PlaneGeometry(w * 1.6, d * 1.6), x, y, z, { rx: -PI / 2, keep: 1 }); }
   build(mats) { const g = new T.Group();
@@ -528,10 +530,12 @@ function furnish(k, S, i) { // i: 0 Scandinavian, 1 Modern Luxury, 2 Family Frie
   const upper = (w, d) => { k.solid(5, w, 1.5, 2.25, d, 0, 0, true); k.box('cab', w, .75, d - .02, 0, 1.5, -.01); const n = Math.max(1, Math.round(w / .5)); for (let j = 0; j < n; j++) front(w / n, .74, (j + .5) * w / n - w / 2, 1.505, d / 2 - .01, j % 2 ? -1 : 1, .08); };
   const fridge = (w, d) => { const m = i === 1 ? 'black' : i ? 'gloss' : 'steel', c = i === 2 ? '#f4f1ea' : undefined; k.solid(6, w, 0, 1.85, d); k.shade(w, d); k.box(m, w - .02, 1.82, d - .06, 0, .02, -.02, { r: .012, c }); for (const s of [-1, 1]) { k.box(m, w / 2 - .016, 1.2, .045, s * w / 4, .64, d / 2 - .03, { r: .01, c }); k.box(i === 1 ? 'metal' : 'chrome', .016, .6, .02, s * .035, .95, d / 2 + .02); } k.box(m, w - .025, .58, .045, 0, .04, d / 2 - .03, { r: .01, c }); k.box(i === 1 ? 'metal' : 'chrome', w * .5, .016, .02, 0, .54, d / 2 + .02); };
   const toilet = () => { k.solid(0, .38, 0, .45, .66); k.shade(.36, .6); k.box('gloss', .38, .36, .17, 0, .4, -.24, { r: .03 }); k.box('gloss', .4, .03, .19, 0, .76, -.24, { r: .012 }); k.lathe('gloss', [[0, 0], [.11, 0], [.12, .12], [.19, .36], [.2, .4], [0, .4]], 0, 0, .04, { s: [1, 1, 1.25] }); k.cyl('gloss', .2, .2, .03, 0, .4, .05, { s: [1, 1, 1.22], n: 32 }); };
-  const tub = (w, d) => { k.solid(6, w, 0, .56, d); const t = .07; k.box('gloss', w, .05, d, 0, 0, 0); // long side along z
+  const tub = (w, d) => { k.solid(6, w, 0, .1, d); k.solid(0, w, 0, .56, d); const t = .07; k.box('gloss', w, .05, d, 0, 0, 0); // long side along z
     for (const s of [-1, 1]) { k.box('gloss', t, .56, d, s * (w - t) / 2, 0, 0, { r: .025 }); k.box('gloss', w, .56, t * 1.4, 0, 0, s * (d - t * 1.4) / 2, { r: .03 }); } k.box('gloss', w - .1, .1, d - .14, 0, .03, 0); k.cyl('chrome', .012, .012, .16, 0, .56, d / 2 - .05); k.box('chrome', .022, .022, .14, 0, .7, d / 2 - .11, { r: .008 }); k.box('linen', .3, .012, .16, -w * .2, .562, -d * .25, { c: S.throw, r: .005 }); };
   const vanity = (w, d) => { k.solid(5, w, 0, .84, d); k.shade(w, d); k.box(i === 1 ? 'cab' : 'wood', w, .5, d - .02, 0, .3, -.01, { r: .006 }); k.box('counter', w, .03, d, 0, .8, 0, { r: .004 }); k.lathe('gloss', [[0, .012], [.12, .012], [.17, .09], [.18, .095], [.19, .09], [.13, 0], [0, 0]], 0, .83, .02); k.cyl('metal', .011, .011, .24, 0, .83, -d / 2 + .08, { n: 12 }); k.box('metal', .018, .018, .12, 0, 1.06, -d / 2 + .13);
     for (const s of [-1, 1]) k.box('metal', .1, .012, .014, s * w * .22, .62, d / 2); if (i === 1) k.box('mirror', w - .08, .85, .015, 0, 1.15, -d / 2 + .02); else k.put('mirror', new T.CylinderGeometry(.3, .3, .015, 48), 0, 1.5, -d / 2 + .02, { rx: PI / 2 }); k.box('linen', .16, .07, .2, w * .34, .83, .02, { r: .03, c: '#fff' }); };
+  const railing = (x0, y0, x1, y1) => k.as((x0 + x1) / 2, (y0 + y1) / 2, 1, () => { const w = (x1 - x0) * P, d = (y1 - y0) * P, l = Math.hypot(w, d), n = Math.max(1, Math.round(l)), at = t => [X(x0) + w * t, Z(y0) + d * t]; // balconies and terraces, along one edge
+    const m = at(.5), flat = Math.abs(w) > Math.abs(d), bar = (mat, y, h, t) => k.box(mat, flat ? l : t, h, flat ? t : l, m[0], y, m[1]); bar('metal', 1.02, .04, .05); bar('glass', .1, .88, .012); for (let j = 0; j <= n; j++) { const q = at(j / n); k.box('metal', .035, 1.02, .035, q[0], 0, q[1]); } k.sub(m[0], 0, m[1], 0, () => k.solid(0, flat ? l : .05, 0, 1.06, flat ? .05 : l)); });
   const ring = i === 1 ? 'metal' : 'matte', ringC = by('#efe9dd', undefined, S.pillow[0]);
 
   // PLAN: placements, down to the end of this function. at(x, y, turn, draw, fixed to a wall?)
@@ -653,6 +657,7 @@ const bush = r => { const g = new T.IcosahedronGeometry(r, 2), p = g.attributes.
 { const k = new Kit(); k.box('grass', 160, .1, 160, 0, -.27, 0, { world: 1 }); seed = 5;
   for (let j = 0; j < 34; j++) { const a = j / 34 * 2 * PI + R(-.08, .08), r = R(15, 23) * BIG; k.sub(Math.cos(a) * r, -.2, Math.sin(a) * r, 0, () => { const h = R(2.4, 4.6); k.cyl('matte', .08, .14, h, 0, 0, 0, { c: '#6b5644', n: 8 }); for (let q = 0; q < 16; q++) k.put('matte', bush(R(.45, .9)), R(-1.1, 1.1), h + R(-.6, 1.5), R(-1.1, 1.1), { c: pick(['#4f6c3a', '#5c7a45', '#456032', '#6a854f']), s: [1, .85, 1] }); }); }
   for (const [x, z, w, d] of [[0, -14.5, 32, .8], [0, 14.5, 32, .8], [-13.5, 0, .8, 29], [13.5, 0, .8, 29]]) k.box('matte', w > 1 ? w * BIG : w, 1.1, d > 1 ? d * BIG : d, x * BIG, -.2, z * BIG, { c: '#6c8a52', r: .2 });
+  outside.position.y = -3 * HOME.level; dome.position.y = 3 * HOME.level; // upstairs, the garden lies below the windows
   outside.add(dome); outside.kit = k; scene.add(outside); }
 
 /* ───────────── Light baking on demand, cached ───────────── */
@@ -701,7 +706,7 @@ function ui() { [...$('styles').children].forEach((b, i) => b.setAttribute('aria
 let titleTimer; function setStyle(i) { if (i === st.style) return; st.style = i; ui(); apply(() => { $('title').textContent = STYLES[i].name; $('title').classList.add('on'); clearTimeout(titleTimer); titleTimer = setTimeout(() => $('title').classList.remove('on'), 2000); }, 900); }
 $('eve').onclick = () => { st.eve = !st.eve; ui(); apply(null, 1100); };
 
-function dollCam() { const a = innerWidth / innerHeight, d = 37.5 * BIG * Math.max(1, 1.35 / a); cam.fov = 32; cam.updateProjectionMatrix(); orbit.target.set(-.1, .4, .6); cam.position.set(-.34, .86, .5).normalize().multiplyScalar(d).add(orbit.target); cam.lookAt(orbit.target); }
+function dollCam() { const a = innerWidth / innerHeight, d = 37.5 * BIG * Math.max(1, (a < 1 ? 1.5 : 1.35) / a); cam.fov = 32; cam.updateProjectionMatrix(); orbit.target.set(-.1, .4, .6); cam.position.set(-.34, .86, .5).normalize().multiplyScalar(d).add(orbit.target); cam.lookAt(orbit.target); }
 let yaw = 0, pitch = 0; const face = (px, py, tx, ty, th = 1.1) => { cam.position.set(X(px), EYE, Z(py)); yaw = Math.atan2(X(px) - X(tx), Z(py) - Z(ty)); pitch = Math.atan2(th - EYE, Math.hypot(X(tx) - X(px), Z(ty) - Z(py))); aim(); };
 const aim = () => cam.quaternion.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ')); const wide = () => { cam.fov = innerWidth > innerHeight ? 62 : 78; cam.updateProjectionMatrix(); };
 let tourStart = 0, shot = -1;
@@ -772,7 +777,7 @@ function fxScene() { // built on first use
   g.add(FX.edges = new T.LineSegments(eg, new T.ShaderMaterial({ ...add, uniforms: U, vertexShader: 'varying vec3 vGP;\n' + FXV + 'void main(){vec3 p=position;grow(p);vGP=p;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',
     fragmentShader: 'varying vec3 vGP;\n' + FXF + `void main(){ if(!popped(vGP)) discard; if(blocks(vGP)&&vGP.y>.11) discard; int s=spaceOf(vGP).y; float l=s<${STEPS.length}?uLit[s]:.6; gl_FragColor=vec4(mix(vec3(.08,.5,1.),uAcc,s==uStep?.8:0.)*(.25+.5*l)*smoothstep(0.,.1,uWall+.02),1.); }` }))); FX.edges.frustumCulled = false;
   // measuring lines of the plan
-  FX.dims = [[B[0], B[3] + 47, B[2], B[3] + 47], [B[0] - 40, B[1], B[0] - 40, B[3]]].map(([a, b, c, d]) => { const w = (c - a) * P, v = (d - b) * P, m = new T.Group(), mat = new T.MeshBasicMaterial({ color: '#8fc4ff', transparent: true }); m.position.set(X((a + c) / 2), .05, Z((b + d) / 2)); const bar = new T.Mesh(new T.BoxGeometry(w || .035, .01, v || .035), mat); m.add(bar);
+  FX.dims = [[OUT[0], B[3] + 47, OUT[2], B[3] + 47], [B[0] - 40, OUT[1], B[0] - 40, OUT[3]]].map(([a, b, c, d]) => { const w = (c - a) * P, v = (d - b) * P, m = new T.Group(), mat = new T.MeshBasicMaterial({ color: '#8fc4ff', transparent: true }); m.position.set(X((a + c) / 2), .05, Z((b + d) / 2)); const bar = new T.Mesh(new T.BoxGeometry(w || .035, .01, v || .035), mat); m.add(bar);
     for (const s of [-1, 1]) { const q = new T.Mesh(new T.BoxGeometry(w ? .035 : .4, .01, w ? .4 : .035), mat); q.position.set(s * w / 2, 0, s * v / 2); m.add(q); } m.userData = { mat, w, v }; g.add(m); return m; });
   // moving air and the kitchen triangle
   const tube = (pts, r, seed, flow) => new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts, false, 'centripetal'), 70, r, 5), new T.ShaderMaterial({ ...add, uniforms: { t: FX.time, show: { value: 0 }, acc: U.uAcc, s: { value: seed } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -824,43 +829,50 @@ function chart(c, p, p2, acc) { // p: 0 to 1 while the chart draws itself, p2: s
 
 /* On-screen text. Entrances are CSS animations, so they stay smooth while the 3D view is busy. */
 const el = (tag, cls, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
-const ft2 = a => Math.round(a * 10.7639) + ' ft²', TOTAL = SPACES.reduce((a, s) => a + (/porch/i.test(s.name) ? 0 : s.area), 0);
+const ft2 = a => Math.round(a * 10.7639) + ' ft²', TOTAL = SPACES.reduce((a, s) => a + (OUTDOOR.test(s.name) ? 0 : s.area), 0);
 function head(no, name, sub, stats) { $('hHead').replaceChildren(el('div', 'h-no', `<b>${no}</b><span>/ ${LAST}</span>`), el('div', 'h-name', name), el('div', 'h-sub', sub), ...stats.map(([k, v], j) => { const e = el('div', 'h-stat', `${k}<b>${v}</b>`); e.style.animationDelay = [.2, .3, .37, .42][j] + 's'; return e; })); }
 function tags(list) { FX.tags = list.map(([x, y, h, a, b, cls = 'h-tag']) => { const e = el('div', cls, `<div>${a}${b ? `<span>${b}</span>` : ''}</div>`); $('hTags').append(e); return { e, v: new T.Vector3(X(x), h, Z(y)) }; }); }
-function panel(d) { FX.panel = d; FX.panelAt = FX.t; $('hTags').replaceChildren(); tags(d.tags || []); const e = el('div', 'h-panel', `<i></i><h3>${d.title}</h3><p class="h-val"><b></b> ${d.unit}</p><p class="h-cap">${d.cap}</p><canvas></canvas><dl>${(d.foot || []).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`); $('hSide').replaceChildren(e); FX.val = e.querySelector('b'); FX.cv = e.querySelector('canvas'); }
+function panel(d) { FX.panel = d; FX.panelAt = FX.t; $('hTags').replaceChildren(); tags(d.tags || []); const e = el('div', 'h-panel', `<i></i><h3>${d.title}</h3><p class="h-val"><b></b> ${d.unit}</p><p class="h-cap">${d.cap}</p><canvas></canvas><dl>${(d.foot || []).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`); $('hSide').replaceChildren(e); FX.val = e.querySelector('b'); FX.cv = e.querySelector('canvas');
+  FX.busy = [$('hHead'), $('hSide')].map(q => { const r = q.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }); FX.tags.forEach(q => { const b = q.e.firstChild; q.size = [b.offsetWidth, b.offsetHeight]; }); } // measured once, not on every frame
+function settle(q, x, y, busy) { // first free place of four: above, above to the left, below, below to the left
+  const [w, h] = q.size, spot = [[0, 0], [1 - w, 0], [0, 1], [1 - w, 1]].map(([dx, low]) => { const a = x + dx, b = low ? y + 44 : y - 44 - h; return { dx, low, box: [a, b, a + w, b + h] }; });
+  const p = spot.find(({ box: b }) => b[0] >= 0 && b[1] >= 0 && b[2] <= innerWidth && b[3] <= innerHeight && !busy.some(r => b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1])) || spot[0];
+  busy.push(p.box); q.e.classList.toggle('low', !!p.low); q.e.style.setProperty('--dx', p.dx + 'px'); }
 function enter(ph) { // once, when a part of the timeline begins
   const S = STEPS[ph.i]; FX.ph = ph; FX.shot = 0; FX.panel = null; $('hTags').replaceChildren(); $('hSide').replaceChildren(); $('hFinal').classList.remove('on'); FX.tags = []; const hud = $('hud'); hud.className = ph.kind; hud.style.setProperty('--acc', S && ph.kind === 'room' ? S.acc : ph.kind === 'house' ? '#eadcb2' : '#35c3ff');
   U.uAcc.value.set(ph.kind === 'room' ? S.acc : '#1f8fff'); U.uStep.value = ph.kind === 'room' ? ph.i : -1;
-  if (ph.kind === 'plan') { head('00', 'Floor Plan', '3D floor plan', [['Floor area', '<em id="hArea">0</em>'], ['Spaces', '<em id="hCount">0</em>'], ['Ceiling height', '2.74 m · 9 ft']]); $('hHead').append(el('div', 'h-raise', 'Raising walls <em id="hPct">0%</em><div><i></i><i></i><i></i><i></i></div>')); $('hSide').append(el('div', 'h-list', '<h3>Spaces</h3>')); tags(SPACES.map(s => [...s.mid, .1, s.name, s.area.toFixed(1) + ' m²', 'h-space']).concat([[CX, B[3] + 47, .1, metres((B[2] - B[0]) * P), '', 'h-dim'], [B[0] - 40, CY, .1, metres((B[3] - B[1]) * P), '', 'h-dim']])); $('hStep').textContent = 'Plan'; $('hNote').textContent = 'Floor plan to 3D'; FX.listed = 0; }
-  if (ph.kind === 'room') { const b = S.box, a = areaOf(...S.rooms.filter(n => !/porch/i.test(n))); U.uLo.value.set(X(b[0]), .02, Z(b[1])); U.uHi.value.set(X(b[2]), H, Z(b[3])); head(NO(ph.i + 1), S.name, S.sub, [['Floor area', a.toFixed(1) + ' m² · ' + ft2(a)], ['Width × depth', metres((b[2] - b[0]) * P) + ' × ' + metres((b[3] - b[1]) * P)], S.rooms.length > 1 ? ['Includes', S.rooms.slice(1).join(', ')] : ['Windows', windows(...S.rooms).length]]); FX.list = panels(ph.i); FX.next = 0; $('hStep').textContent = `Step ${NO(ph.i + 1)} / ${LAST}`; $('hNote').textContent = 'Building room by room'; }
-  if (ph.kind === 'house') { head(LAST, 'Whole House', 'All spaces', [['Floor area', TOTAL.toFixed(0) + ' m² · ' + ft2(TOTAL)], ['Spaces', SPACES.length], ['Layout', HOME.layout]]); FX.list = [{ title: 'Floor area by zone', value: TOTAL, unit: 'm²', cap: 'Measured inside the walls', chart: ['radar', ZONES()], fx: Object.keys(FX.air) }]; FX.next = 0; $('hStep').textContent = `Step ${LAST} / ${LAST}`; $('hNote').textContent = 'Design complete'; }
+  if (ph.kind === 'plan') { head('00', 'Floor Plan', '3D floor plan', [['Floor area', '<em id="hArea">0</em>'], ['Spaces', '<em id="hCount">0</em>'], ['Ceiling height', '2.74 m · 9 ft']]); $('hHead').append(el('div', 'h-raise', 'Raising walls <em id="hPct">0%</em><div><i></i><i></i><i></i><i></i></div>')); $('hSide').append(el('div', 'h-list', '<h3>Spaces</h3>')); tags(SPACES.map(s => [...s.mid, .1, s.name, s.area.toFixed(1) + ' m²', 'h-space']).concat([[(OUT[0] + OUT[2]) / 2, B[3] + 47, .1, metres((OUT[2] - OUT[0]) * P), '', 'h-dim'], [B[0] - 40, (OUT[1] + OUT[3]) / 2, .1, metres((OUT[3] - OUT[1]) * P), '', 'h-dim']])); $('hStep').textContent = 'Plan'; $('hNote').textContent = 'Floor plan to 3D'; FX.listed = 0; }
+  if (ph.kind === 'room') { const b = S.box, a = areaOf(...S.rooms.filter(n => !OUTDOOR.test(n))); U.uLo.value.set(X(b[0]), .02, Z(b[1])); U.uHi.value.set(X(b[2]), H, Z(b[3])); head(NO(ph.i + 1), S.name, S.sub, [['Floor area', a.toFixed(1) + ' m² · ' + ft2(a)], ['Width × depth', metres((b[2] - b[0]) * P) + ' × ' + metres((b[3] - b[1]) * P)], S.rooms.length > 1 ? ['Includes', S.rooms.slice(1).join(', ')] : ['Windows', windows(...S.rooms).length]]); FX.list = panels(ph.i); FX.next = 0; $('hStep').textContent = `Step ${NO(ph.i + 1)} / ${LAST}`; $('hNote').textContent = 'Building room by room'; }
+  if (ph.kind === 'house') { head(LAST, 'Whole ' + HOME.kind[0].toUpperCase() + HOME.kind.slice(1), 'All spaces', [['Floor area', TOTAL.toFixed(0) + ' m² · ' + ft2(TOTAL)], ['Spaces', SPACES.length], ['Layout', HOME.layout]]); FX.list = [{ title: 'Floor area by zone', value: TOTAL, unit: 'm²', cap: 'Measured inside the walls', chart: ['radar', ZONES()], fx: Object.keys(FX.air) }]; FX.next = 0; $('hStep').textContent = `Step ${LAST} / ${LAST}`; $('hNote').textContent = 'Design complete'; }
   if (ph.kind === 'view') { if (!st.shown.closed) place(FX.closed, true); $('hHead').replaceChildren(el('div', 'h-view', `<i></i>${VIEWS[ph.i][0]} <b>${NO(ph.i + 1)}</b>`)); wide(); }
 }
 function orbitTo(x, y, z, az, elv, d) { const s = Math.sin(elv), c = Math.cos(elv); cam.up.set(-Math.sin(az) * s, c, -Math.cos(az) * s); cam.position.set(x + d * Math.sin(az) * c, y + d * s, z + d * Math.cos(az) * c); cam.lookAt(x, y, z); cam.up.set(0, 1, 0); }
 function show(t) { // the whole presentation as a function of time, so it can pause, skip ahead and be tested at any moment
   FX.t = t; const ph = TL.find(q => t < q.b) || TL.at(-1), lt = t - ph.a, left = ph.b - t; if (ph !== FX.ph) enter(ph);
   const narrow = Math.max(1, 1.5 / cam.aspect), out = ph === TL.at(-1) || calm ? 0 : unit(1 - left / .26) ** 3, into = ph.kind === 'plan' || calm ? 0 : 1 - easeOut(lt / .7), dist = (1 - .3 * out) * (1 + .16 * into); let swing = 0;
+  const far = (base, az, tilt, share) => { if (cam.aspect >= 1) return base * BIG * narrow; const w = (B[2] - B[0]) * P, d = (B[3] - B[1]) * P, s = Math.abs(Math.sin(az)), c = Math.abs(Math.cos(az)); // share: part of the screen height the house may use
+    return Math.max((w * c + d * s) / (.84 * cam.aspect), ((w * s + d * c) * Math.sin(tilt) + H * Math.cos(tilt)) / share) / (2 * Math.tan(cam.fov * PI / 360)); };
   FX.zoom.uniforms.z.value = .5 * Math.max(out, into * .75); FX.zoom.uniforms.f.value = (ph.kind === 'view' ? .25 : .75) * Math.max(out * out, into * into); FX.zoom.uniforms.tint.value.set(ph.kind === 'view' ? '#b9c4d0' : '#0b4fd0'); FX.time.value = t;
   STEPS.forEach((_, i) => { const q = TL[i + 1]; U.uT.value[i] = t < q.a ? -1 : calm ? 99 : t - q.a + .001; const want = ph.kind === 'house' ? .8 : ph.kind !== 'room' ? 1 : i === ph.i ? 1 : t > q.a ? .16 : .3; U.uLit.value[i] = want * [1, 1, .62][st.style]; }); // the family palette is pale and would glow too much
   const g = FX.grid.material.uniforms; let shows = {};
   if (ph.kind === 'plan') {
     const n = SPACES.length, at = j => POP + j * GAP * (1 - j * .012), up = calm ? +(t > RAISE) : easeIO((t - RAISE - .15) / 1.9), turn = calm ? up : easeIO((t - RAISE) / 2.3); let area = 0, count = 0, lastAt = -9, li = -1;
-    SPACES.forEach((s, j) => { const u = (t - at(j)) / .42; U.uPop.value[j] = calm ? 2 : u <= 0 ? 0 : u < 1 ? easeOut(u) : Math.min(2, 1 + (u - 1) * .55); if (u > 0) { lastAt = at(j); li = j; if (!/porch/i.test(s.name)) area += s.area * easeOut(u); count++; } FX.tags[j].on = unit(u * 1.5 - .5) * (1 - unit((t - RAISE) / .4)); });
+    SPACES.forEach((s, j) => { const u = (t - at(j)) / .42; U.uPop.value[j] = calm ? 2 : u <= 0 ? 0 : u < 1 ? easeOut(u) : Math.min(2, 1 + (u - 1) * .55); if (u > 0) { lastAt = at(j); li = j; if (!OUTDOOR.test(s.name)) area += s.area * easeOut(u); count++; } FX.tags[j].on = unit(u * 1.5 - .5) * (1 - unit((t - RAISE) / .4)); });
     U.uWall.value = up; $('hArea').textContent = area.toFixed(1) + ' m²'; $('hCount').textContent = count + ' of ' + n; $('hPct').textContent = Math.round(up * 100) + '%'; $('hud').classList.toggle('raising', t > RAISE - .2); document.querySelectorAll('.h-raise i').forEach((e, j) => e.style.transform = `scaleX(${unit(up * 4 - j)})`);
     while (FX.listed < count) { const s = SPACES[FX.listed++]; $('hSide').firstChild.append(el('div', '', `<i style="background:${STEPS[s.step].acc}"></i>${s.name}<b>${s.area.toFixed(1)} m²</b>`)); }
     const b = SPACES[Math.max(0, li)].b, dr = calm ? 1 : easeOut((t - 3.9) / .8), fade = 1 - unit((t - RAISE) / .5); g.c.value.set(0, 0); g.r.value = calm ? -9 : t < RAISE ? (t - lastAt) * 11 : (t - RAISE - 1.5) * 13; g.r2.value = -9; g.on.value = unit(t / .5);
     if (t < 4.2) g.c.value.set(X((b[0] + b[2]) / 2), Z((b[1] + b[3]) / 2)); FX.dims.forEach((m, j) => { m.visible = dr > 0 && fade > 0; m.scale.set(m.userData.w ? Math.max(dr, .001) : 1, 1, m.userData.v ? Math.max(dr, .001) : 1); m.userData.mat.opacity = fade; FX.tags[n + j].on = unit(dr * 3 - 2) * fade; });
-    const z = calm ? 1 : easeOut(t / 4.2); orbitTo(-.35 + (1 - z) * 3.2, .4 * turn, .4 + (1 - z) * 1.6, turn * .72 + Math.max(0, t - RAISE - 1) * .035, PI / 2 - turn * .8, (27 + 9.5 * z - 2.2 * turn) * BIG * narrow * dist);
+    const z = calm ? 1 : easeOut(t / 4.2); orbitTo(-.35 + (1 - z) * 3.2, .4 * turn, .4 + (1 - z) * 1.6, turn * .72 + Math.max(0, t - RAISE - 1) * .035, PI / 2 - turn * .8, far(36.5, turn * .72, PI / 2 - turn * .8, .4) * (27 + 9.5 * z - 2.2 * turn) / 36.5 * dist);
   } else { g.on.value = 1; FX.dims.forEach(m => m.visible = false); SPACES.forEach((_, j) => U.uPop.value[j] = 2); U.uWall.value = 1; }
   if (ph.kind === 'room') { const S = STEPS[ph.i], [x0, y0, x1, y1] = S.box, r = Math.hypot(x1 - x0, y1 - y0) / 2 * P, mid = 2.65, a = S.shots[0], b = S.shots[1] || a; swing = S.shots[1] && !calm ? easeIO((lt - mid + .45) / .9) : +(lt > mid); const mix = j => a[j] + (b[j] - a[j]) * swing, drift = calm ? 0 : (lt - 2) * .03;
     g.c.value.set(X((x0 + x1) / 2), Z((y0 + y1) / 2)); g.r.value = calm ? -9 : lt * 8; g.r2.value = calm ? -9 : lt * 6.2 - .8; orbitTo(X((x0 + x1) / 2), .55, Z((y0 + y1) / 2), mix(0) + drift, mix(1), (r * 3.15 + 4.2) * mix(2) * narrow * dist); if (S.shots[1] && !calm) FX.zoom.uniforms.z.value = Math.max(FX.zoom.uniforms.z.value, .1 * Math.sin(PI * swing));
     if (FX.next < FX.list.length && lt > (FX.next ? mid : .45)) panel(FX.list[FX.next++]); }
-  if (ph.kind === 'house') { const u = calm ? 1 : easeIO(lt / 5.6); g.c.value.set(0, 0); g.r.value = calm ? -9 : lt * 12; g.r2.value = calm ? -9 : lt * 9 - 1; orbitTo(-.35, .5, .6, .72 - u * .75, .84 + u * .12, 38 * BIG * narrow * dist); if (!FX.next && lt > .5) panel(FX.list[FX.next++]); const end = lt > 3.1 && left > .2; $('hFinal').classList.toggle('on', end); $('hud').classList.toggle('closing', end); }
+  if (ph.kind === 'house') { const u = calm ? 1 : easeIO(lt / 5.6); g.c.value.set(0, 0); g.r.value = calm ? -9 : lt * 12; g.r2.value = calm ? -9 : lt * 9 - 1; orbitTo(-.35, .5, .6, .72 - u * .75, .84 + u * .12, far(38, .72 - u * .75, .84 + u * .12, .25) * dist); if (!FX.next && lt > .5) panel(FX.list[FX.next++]); const end = lt > 3.1 && left > .2; $('hFinal').classList.toggle('on', end); $('hud').classList.toggle('closing', end); }
   if (FX.panel) { const p = unit((t - FX.panelAt - .15) / 1.15), v = FX.panel.value * (calm ? 1 : easeOut(p)); FX.val.textContent = v.toFixed(FX.panel.dec || 0); chart(FX.cv, calm ? 1 : p, t, getComputedStyle($('hud')).getPropertyValue('--acc')); for (const f of FX.panel.fx || []) shows[f] = calm ? 1 : unit((t - FX.panelAt - .1) / 1.1); }
   for (const k in FX.air) { FX.air[k].visible = k in shows; FX.air[k].children.forEach(m => m.material.uniforms.show.value = shows[k] || 0); } FX.tri.visible = 'tri' in shows; FX.tri.children.forEach((m, j) => m.material.uniforms.show.value = unit((shows.tri || 0) * 3 - j));
   if (ph.kind === 'view') { const [, a, b] = VIEWS[ph.i], u = calm ? 0 : lt / (ph.b - ph.a); cam.position.set(X(a[0]), EYE - .1, Z(a[1])); cam.lookAt(X(b[0]), b[2], Z(b[1])); cam.position.lerp(new T.Vector3(X(b[0]), EYE - .15, Z(b[1])), .035 * u); exposure = wantExposure(); } else exposure = st.eve ? 2 : [1.15, 1.3, 1.45][st.style];
-  if (cam.aspect < 1 && ph.kind !== 'view') cam.setViewOffset(innerWidth, innerHeight, 0, ph.kind === 'plan' ? 0 : innerHeight * .1, innerWidth, innerHeight); else if (cam.view) cam.clearViewOffset(); // phones: lift the house above the panel
-  for (const q of FX.tags) { const v = q.v.clone().project(cam), dark = q.on ?? 1; q.e.style.opacity = dark * (v.z < 1 ? 1 : 0); q.e.style.transform = `translate(${((v.x + 1) / 2 * innerWidth).toFixed(1)}px,${((1 - v.y) / 2 * innerHeight).toFixed(1)}px)`; }
+  if (cam.aspect < 1 && ph.kind !== 'view') cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * { plan: -.01, house: .07, room: .1 }[ph.kind], innerWidth, innerHeight); else if (cam.view) cam.clearViewOffset(); // phones: lift the house above the panel
+  const busy = [...FX.busy || []]; for (const q of FX.tags) { const v = q.v.clone().project(cam), dark = q.on ?? 1; if (q.size) settle(q, (v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight, busy); q.e.style.opacity = dark * (v.z < 1 ? 1 : 0); q.e.style.transform = `translate(${((v.x + 1) / 2 * innerWidth).toFixed(1)}px,${((1 - v.y) / 2 * innerHeight).toFixed(1)}px)`; }
   FX.bloom.strength = ph.kind === 'view' ? .12 : .5; $('hBar').style.transform = `scaleX(${t / TL.at(-1).b})`;
   if (ph.kind === 'plan' ? t > RAISE : ph.kind === 'room' ? lt < 3.4 || !FX.settled : !FX.settled) { if (!lite || FX.n++ % 4 === 0) renderer.shadowMap.needsUpdate = true; } FX.settled = ph.kind !== 'room' || lt > 3.4;
 }
@@ -907,14 +919,17 @@ function test() { const R0 = .2, out = [], ok = (c, m) => { out.push((c ? 'ok   
     TOUR.forEach((s, j) => { const bad = s.pos.getPoints(60).filter(p => !free(p.x / P + CX, p.z / P + CY, .1)); ok(!bad.length, `${STYLES[i].name}: tour shot ${j + 1} clears walls and furniture`); }); });
   ok(Object.values(baked).every(d => { let lo = 1e9, hi = 0; for (let j = 0; j < d.length; j += 4) { const v = d[j]; if (v >= 31744) return false; lo = Math.min(lo, v); hi = Math.max(hi, v); } return hi > lo; }), 'baked light is finite and varies');
   ok(Math.abs(TOUR.reduce((a, s) => a + s.t, 0) - 30) < 1e-9, 'tour lasts 30 seconds');
-  const toured = new Set(TOUR.flatMap(s => s.pos.getPoints(60).map(p => SPACES[spaceAt(p.x / P + CX, p.z / P + CY)].name))), missed = SPACES.map(r => r.name).filter(n => !/porch/i.test(n) && !toured.has(n)); ok(!missed.length, 'tour enters every room' + (missed.length ? ', missed ' + missed.join(', ') : ''));
+  const toured = new Set(TOUR.flatMap(s => s.pos.getPoints(60).map(p => SPACES[spaceAt(p.x / P + CX, p.z / P + CY)].name))), missed = SPACES.map(r => r.name).filter(n => !OUTDOOR.test(n) && !toured.has(n)); ok(!missed.length, 'tour enters every room' + (missed.length ? ', missed ' + missed.join(', ') : ''));
   for (const [x0, y0, x1, y1, ops = []] of WALLS) { const [lo, hi] = x1 - x0 > y1 - y0 ? [x0, x1] : [y0, y1]; let p = lo; for (const o of ops) { ok(o.a >= p && o.b > o.a && o.b <= hi, `opening ${o.a}-${o.b} fits its wall ${[x0, y0, x1, y1]}`); p = o.b; } }
   ok(STEPS.every((_, i) => panels(i).length), 'every step has a panel');
+  for (const n of SPACES.map(r => r.name).filter(n => !OUTDOOR.test(n))) ok(LAMPS.some(l => ROOMS.some(r => r[0] === n && l[0] > r[1] && l[0] < r[3] && l[2] > r[2] && l[2] < r[4])), n + ' has a lamp');
+  for (const [name, [x, y], [tx, ty]] of [['Walk start', START.slice(0, 2), START.slice(2, 4)], ...VIEWS]) { const l = Math.hypot(tx - x, ty - y), ahead = [0, 16, 32, 48, 64].map(d => [X(x + (tx - x) / l * d), Z(y + (ty - y) / l * d)]); // the first .8 m must be clear of walls, doors and tall cabinets
+    ok(homes.every(h => ahead.every(([px, pz]) => !h.col.some(c => c[4] > 1.4 && Math.hypot(px - Math.max(c[0], Math.min(px, c[2])), pz - Math.max(c[1], Math.min(pz, c[3]))) < .15))), 'view not blocked: ' + name); }
   console.log(out.join('\n')); return out; }
 
 /* ───────────── Start ───────────── */
 const TEST = /test/.test(location.search); if (TEST) window.dbg = { get lite() { return lite; }, get filming() { return filming; }, get ratio() { return ratio; }, frameCost, setStyle, orbit, FX, TL, U, show, setMode, bake, T, cam, st, renderer, orbit, homes, face, test, scene, START, X, Z, EYE, draw };
-document.title = HOME.title + ' in 3D'; $('hTitle').textContent = HOME.title; $('hFacts').textContent = HOME.facts;
+document.title = HOME.title + ' in 3D'; $('hTitle').textContent = HOME.title; $('hFacts').textContent = HOME.facts; $('hDone').textContent = 'Floor plan to finished ' + HOME.kind;
 size(); dollCam(); ui();
 const first = home(0); outside.add(outside.kit.build(first.mats)); outside.children[1].children.forEach(m => m.castShadow = false);
 const rect = (r, c, ins) => [X(r[0]), Z(r[1]), X(r[2]), Z(r[3]), c, ins];

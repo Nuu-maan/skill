@@ -4,7 +4,7 @@ description: Turns a floor plan into a furnished 3D house in one HTML file made 
 license: MIT
 compatibility: The page needs a browser with WebGL 2 and an internet connection (it loads three.js 0.170.0 from jsdelivr). Recording video also needs Node 22+, ffmpeg and a recent Google Chrome.
 metadata:
-  version: 1.0.0
+  version: 1.1.0
   author: nuu-maan
   homepage: https://github.com/Nuu-maan/skill
 ---
@@ -71,6 +71,7 @@ Serve the folder or open the file with `?test` at the end of the address, and re
 - you can walk to every room, and can't leave the house
 - the tour touches no wall or furniture and enters every room
 - every door and window fits inside its wall
+- every indoor room has a lamp, and no interior view starts in front of a door, wall or tall cabinet
 - the baked light has no broken values
 - every step has a panel
 
@@ -91,8 +92,8 @@ Take a screenshot of each part of `dbg.TL` after its camera move has settled, ea
 
 - a door or cabinet filling the view, or furniture inside a wall
 - white, burnt-out rooms (lower that room's lamp strength) and black corners (add a lamp)
-- labels that cover each other or run under the side panel
-- a phone-sized window (390 × 844), where the panel sits at the bottom
+- dimension lines that disagree with the plan. They measure the outer walls, without porches and terraces
+- a phone-sized window (390 × 844), where the panel sits at the bottom. Labels move out of the way by themselves; check that none hides what it names
 
 ### 8. Video
 
