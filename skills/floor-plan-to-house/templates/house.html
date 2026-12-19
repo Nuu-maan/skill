@@ -421,7 +421,7 @@ class Kit {
   // Solid volume for light and for walking into. cls 0 only blocks walking, pass = true only blocks light.
   solid(cls, w, h0, h1, d, x = 0, z = 0, pass) {
     const b = new T.Box3(new T.Vector3(x - w / 2, h0, z - d / 2), new T.Vector3(x + w / 2, h1, z + d / 2)).applyMatrix4(this.M), v = [...b.min.toArray(), ...b.max.toArray()];
-    if (cls) this.boxes.push([...v, cls]); if (!pass && h0 < 1.4) this.col.push([v[0], v[2], v[3], v[5]]);
+    if (cls) this.boxes.push([...v, cls]); if (!pass && h0 < 1.4) this.col.push([v[0], v[2], v[3], v[5], v[4]]); // the last number is the height
   }
   shade(w, d, x = 0, z = 0, y = .005) { this.put('blob', new T.PlaneGeometry(w * 1.6, d * 1.6), x, y, z, { rx: -PI / 2, keep: 1 }); }
   build(mats) { const g = new T.Group();
@@ -922,6 +922,9 @@ function test() { const R0 = .2, out = [], ok = (c, m) => { out.push((c ? 'ok   
   const toured = new Set(TOUR.flatMap(s => s.pos.getPoints(60).map(p => SPACES[spaceAt(p.x / P + CX, p.z / P + CY)].name))), missed = SPACES.map(r => r.name).filter(n => !OUTDOOR.test(n) && !toured.has(n)); ok(!missed.length, 'tour enters every room' + (missed.length ? ', missed ' + missed.join(', ') : ''));
   for (const [x0, y0, x1, y1, ops = []] of WALLS) { const [lo, hi] = x1 - x0 > y1 - y0 ? [x0, x1] : [y0, y1]; let p = lo; for (const o of ops) { ok(o.a >= p && o.b > o.a && o.b <= hi, `opening ${o.a}-${o.b} fits its wall ${[x0, y0, x1, y1]}`); p = o.b; } }
   ok(STEPS.every((_, i) => panels(i).length), 'every step has a panel');
+  for (const n of SPACES.map(r => r.name).filter(n => !OUTDOOR.test(n))) ok(LAMPS.some(l => ROOMS.some(r => r[0] === n && l[0] > r[1] && l[0] < r[3] && l[2] > r[2] && l[2] < r[4])), n + ' has a lamp');
+  for (const [name, [x, y], [tx, ty]] of [['Walk start', START.slice(0, 2), START.slice(2, 4)], ...VIEWS]) { const l = Math.hypot(tx - x, ty - y), ahead = [0, 16, 32, 48, 64].map(d => [X(x + (tx - x) / l * d), Z(y + (ty - y) / l * d)]); // the first .8 m must be clear of walls, doors and tall cabinets
+    ok(homes.every(h => ahead.every(([px, pz]) => !h.col.some(c => c[4] > 1.4 && Math.hypot(px - Math.max(c[0], Math.min(px, c[2])), pz - Math.max(c[1], Math.min(pz, c[3]))) < .15))), 'view not blocked: ' + name); }
   console.log(out.join('\n')); return out; }
 
 /* ───────────── Start ───────────── */
