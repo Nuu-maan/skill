@@ -6,7 +6,7 @@ compatibility: The page needs a browser with WebGL 2 and an internet connection 
 metadata:
   version: 1.0.0
   author: nuu-maan
-  homepage: https://qala.lol
+  homepage: https://github.com/Nuu-maan/skill
 ---
 
 # floor-plan-to-house
