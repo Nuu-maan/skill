@@ -5,7 +5,7 @@
     "url": "https://github.com/Nuu-maan"
   },
   "metadata": {
-    "description": "Agent Skills by nuu-maan. Also at https://qala.lol",
+    "description": "Agent Skills by nuu-maan.",
     "version": "1.4.0"
   },
   "plugins": [
@@ -18,7 +18,7 @@
         "name": "nuu-maan",
         "url": "https://github.com/Nuu-maan"
       },
-      "homepage": "https://qala.lol",
+      "homepage": "https://github.com/Nuu-maan/skill",
       "license": "MIT",
       "keywords": [
         "backend",
