@@ -379,7 +379,8 @@ function lit(mat, through = 0) { // adds the baked light to a standard material;
         float real=item?smoothstep(0.,.4,vFx.y):shown(vGP,s), l=s<${STEPS.length}?uLit[s]:.4;
         if(shell&&real<=0.) discard;
         vec3 holo=item?vec3(.012,.2,1.):vec3(.002,.035,.3); holo=holo*(.55+.45*l)+vec3(.06,.45,1.)*popGlow(vGP)*.7;
-        gl_FragColor.rgb=mix(holo*.7,gl_FragColor.rgb*l*.4,real); if(!item) gl_FragColor.rgb+=uAcc*real*(1.-real)*3.;
+        vec3 lookup=gl_FragColor.rgb*l*.4; float peak=max(lookup.r,max(lookup.g,lookup.b)); if(peak>.42&&totalEmissiveRadiance.r<.01) lookup*=(.42+.3*(1.-exp((.42-peak)/.3)))/peak; // never bright enough to glow
+        gl_FragColor.rgb=mix(holo*.7,lookup,real); if(!item) gl_FragColor.rgb+=uAcc*real*(1.-real)*3.;
         if(cut&&shell) gl_FragColor.rgb=uAcc*(vGP.y>.085||gN.y>.5?1.6:.3);
       }`);
   };
