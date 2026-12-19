@@ -21,7 +21,7 @@ light are all made in code: there are no 3D models or image files.
 | **Day and evening** | Light bounces off walls, floors and furniture, and lamps take over at night. |
 | **Slow computers** | The page measures its own speed and simplifies itself when needed. It can play a recorded presentation instead of drawing it live. |
 | **Video** | A recorder that saves the page at 1080p or 4K, 60 fps, frame by frame, so it never stutters. |
-| **A self-check** | Confirms you can walk to every room, can't leave the house, and that the tour hits nothing. |
+| **A self-check** | Confirms you can walk to every room, can't leave the house, that the tour hits nothing, that every room has a lamp and that no view is blocked. |
 
 ## Install
 
@@ -68,7 +68,7 @@ your plan. The grid, cameras, shadows and light adapt to the new size.
 
 ## Limits
 
-- Single-storey plans. Stairs and upper floors are not covered.
+- One floor at a time. An upstairs apartment works, but stairs and homes with several floors are not covered.
 - Walls must be horizontal or vertical on the plan. No angled or curved walls.
 - If the plan has no dimensions, sizes are estimates taken from doors and beds.
 - It is a visualization, not a construction drawing. Don't build or buy from its measurements.
