@@ -6,7 +6,7 @@ compatibility: Works in any agent that can read and edit project files. The opti
 metadata:
   version: 1.1.0
   author: nuu-maan
-  homepage: https://qala.lol
+  homepage: https://github.com/Nuu-maan/skill
 ---
 
 # not-a-demo

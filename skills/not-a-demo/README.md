@@ -59,12 +59,6 @@ Most "anti-slop" skills fix how a landing page looks. This one covers the whole 
 ## Install
 
 ```bash
-npx skills add https://qala.lol/numan/not-a-demo
-```
-
-Or straight from GitHub:
-
-```bash
 npx skills add Nuu-maan/skill --skill not-a-demo
 ```
 
