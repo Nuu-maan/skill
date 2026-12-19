@@ -77,7 +77,7 @@
 </nav>
 <section id="hud" aria-label="Presentation">
   <div class="h-top"><div><b id="hTitle"></b><span id="hFacts"></span></div><div><b id="hStep"></b><span id="hNote"></span></div></div>
-  <div id="hTags"></div><div id="hFinal">From Plan to Home<span>Floor plan to finished house</span></div><div id="hHead"></div><div id="hSide"></div><div id="hBar"></div><button id="skip">Skip</button>
+  <div id="hTags"></div><div id="hFinal">From Plan to Home<span id="hDone"></span></div><div id="hHead"></div><div id="hSide"></div><div id="hBar"></div><button id="skip">Skip</button>
 </section>
 <div id="load" role="status">Furnishing the house…</div>
 <script>
@@ -102,7 +102,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
    Search this file for "PLAN:" to find every part written by hand for one house. All other sizes follow from WALLS and the floors. ───────────── */
 // PLAN: name and facts shown on screen
 const OUTDOOR = /porch|terrace|balcon|patio|deck|veranda|loggia/i; // rooms with these words in the name don't count as floor area
-const HOME = { title: 'Three-bedroom home', facts: '3 bed · 3 bath · 1 kitchen', layout: '3 bed · 3 bath' };
+const HOME = { title: 'Three-bedroom home', facts: '3 bed · 3 bath · 1 kitchen', layout: '3 bed · 3 bath', kind: 'house' }; // kind: house, apartment, cabin …
 const P = 0.3048 / 24, H = 9 * 0.3048, EYE = 1.6, PI = Math.PI;
 const X = px => (px - CX) * P, Z = py => (py - CY) * P;
 const win = (a, b, s, h, ins, cur) => ({ a, b, s, h, ins, cur, k: 'w' });
@@ -835,7 +835,7 @@ function enter(ph) { // once, when a part of the timeline begins
   U.uAcc.value.set(ph.kind === 'room' ? S.acc : '#1f8fff'); U.uStep.value = ph.kind === 'room' ? ph.i : -1;
   if (ph.kind === 'plan') { head('00', 'Floor Plan', '3D floor plan', [['Floor area', '<em id="hArea">0</em>'], ['Spaces', '<em id="hCount">0</em>'], ['Ceiling height', '2.74 m · 9 ft']]); $('hHead').append(el('div', 'h-raise', 'Raising walls <em id="hPct">0%</em><div><i></i><i></i><i></i><i></i></div>')); $('hSide').append(el('div', 'h-list', '<h3>Spaces</h3>')); tags(SPACES.map(s => [...s.mid, .1, s.name, s.area.toFixed(1) + ' m²', 'h-space']).concat([[(OUT[0] + OUT[2]) / 2, B[3] + 47, .1, metres((OUT[2] - OUT[0]) * P), '', 'h-dim'], [B[0] - 40, (OUT[1] + OUT[3]) / 2, .1, metres((OUT[3] - OUT[1]) * P), '', 'h-dim']])); $('hStep').textContent = 'Plan'; $('hNote').textContent = 'Floor plan to 3D'; FX.listed = 0; }
   if (ph.kind === 'room') { const b = S.box, a = areaOf(...S.rooms.filter(n => !OUTDOOR.test(n))); U.uLo.value.set(X(b[0]), .02, Z(b[1])); U.uHi.value.set(X(b[2]), H, Z(b[3])); head(NO(ph.i + 1), S.name, S.sub, [['Floor area', a.toFixed(1) + ' m² · ' + ft2(a)], ['Width × depth', metres((b[2] - b[0]) * P) + ' × ' + metres((b[3] - b[1]) * P)], S.rooms.length > 1 ? ['Includes', S.rooms.slice(1).join(', ')] : ['Windows', windows(...S.rooms).length]]); FX.list = panels(ph.i); FX.next = 0; $('hStep').textContent = `Step ${NO(ph.i + 1)} / ${LAST}`; $('hNote').textContent = 'Building room by room'; }
-  if (ph.kind === 'house') { head(LAST, 'Whole House', 'All spaces', [['Floor area', TOTAL.toFixed(0) + ' m² · ' + ft2(TOTAL)], ['Spaces', SPACES.length], ['Layout', HOME.layout]]); FX.list = [{ title: 'Floor area by zone', value: TOTAL, unit: 'm²', cap: 'Measured inside the walls', chart: ['radar', ZONES()], fx: Object.keys(FX.air) }]; FX.next = 0; $('hStep').textContent = `Step ${LAST} / ${LAST}`; $('hNote').textContent = 'Design complete'; }
+  if (ph.kind === 'house') { head(LAST, 'Whole ' + HOME.kind[0].toUpperCase() + HOME.kind.slice(1), 'All spaces', [['Floor area', TOTAL.toFixed(0) + ' m² · ' + ft2(TOTAL)], ['Spaces', SPACES.length], ['Layout', HOME.layout]]); FX.list = [{ title: 'Floor area by zone', value: TOTAL, unit: 'm²', cap: 'Measured inside the walls', chart: ['radar', ZONES()], fx: Object.keys(FX.air) }]; FX.next = 0; $('hStep').textContent = `Step ${LAST} / ${LAST}`; $('hNote').textContent = 'Design complete'; }
   if (ph.kind === 'view') { if (!st.shown.closed) place(FX.closed, true); $('hHead').replaceChildren(el('div', 'h-view', `<i></i>${VIEWS[ph.i][0]} <b>${NO(ph.i + 1)}</b>`)); wide(); }
 }
 function orbitTo(x, y, z, az, elv, d) { const s = Math.sin(elv), c = Math.cos(elv); cam.up.set(-Math.sin(az) * s, c, -Math.cos(az) * s); cam.position.set(x + d * Math.sin(az) * c, y + d * s, z + d * Math.cos(az) * c); cam.lookAt(x, y, z); cam.up.set(0, 1, 0); }
@@ -916,7 +916,7 @@ function test() { const R0 = .2, out = [], ok = (c, m) => { out.push((c ? 'ok   
 
 /* ───────────── Start ───────────── */
 const TEST = /test/.test(location.search); if (TEST) window.dbg = { get lite() { return lite; }, get filming() { return filming; }, get ratio() { return ratio; }, frameCost, setStyle, orbit, FX, TL, U, show, setMode, bake, T, cam, st, renderer, orbit, homes, face, test, scene, START, X, Z, EYE, draw };
-document.title = HOME.title + ' in 3D'; $('hTitle').textContent = HOME.title; $('hFacts').textContent = HOME.facts;
+document.title = HOME.title + ' in 3D'; $('hTitle').textContent = HOME.title; $('hFacts').textContent = HOME.facts; $('hDone').textContent = 'Floor plan to finished ' + HOME.kind;
 size(); dollCam(); ui();
 const first = home(0); outside.add(outside.kit.build(first.mats)); outside.children[1].children.forEach(m => m.castShadow = false);
 const rect = (r, c, ins) => [X(r[0]), Z(r[1]), X(r[2]), Z(r[3]), c, ins];
