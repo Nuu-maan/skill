@@ -7,7 +7,7 @@ allowed-tools: Read, Grep, Glob
 metadata:
   version: 1.0.0
   author: nuu-maan
-  homepage: https://qala.lol
+  homepage: https://github.com/Nuu-maan/skill
 ---
 
 # Backend Hardening
