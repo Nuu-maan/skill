@@ -5,21 +5,22 @@ const HELP = `usage: node record.cjs <house.html> <out.mp4> [options]
   --style 0|1|2   record the presentation in one style (default 0)
   --full          record everything: presentation, walk, styles, evening, tour, dollhouse
   --4k            3840x2160 instead of 1920x1080
+  --fast          draw at 1080p instead of shrinking a 4K picture: quicker, slightly rougher edges
   --crf N         x264 quality, lower is better (default 18)
   --every N       keep only every Nth frame, for a quick preview (try 60)`;
 const { spawn, spawnSync } = require('child_process'), fs = require('fs'), http = require('http'), os = require('os'), path = require('path');
 
 const args = process.argv.slice(2), take = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; }, flag = name => { const i = args.indexOf(name); if (i >= 0) args.splice(i, 1); return i >= 0; };
-const style = Number(take('--style', 0)), crf = Number(take('--crf', 18)), every = Number(take('--every', 1)), full = flag('--full'), big = flag('--4k'), [page, out] = args;
+const style = Number(take('--style', 0)), crf = Number(take('--crf', 18)), every = Number(take('--every', 1)), full = flag('--full'), big = flag('--4k'), fast = flag('--fast'), [page, out] = args;
 const stop = message => { console.error(message); process.exit(1); };
-if (args.length !== 2 || ![0, 1, 2].includes(style) || !(crf >= 0 && crf <= 51) || !(every >= 1)) stop(HELP);
+if (args.length !== 2 || ![0, 1, 2].includes(style) || !(crf >= 0 && crf <= 51) || !(every >= 1) || (big && fast)) stop(HELP);
 if (!fs.existsSync(page)) stop('No such file: ' + page);
 if (typeof WebSocket === 'undefined') stop('This script needs Node 22 or newer.');
 if (spawnSync('ffmpeg', ['-version']).error) stop('ffmpeg was not found on the PATH.');
 const chrome = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium'].find(p => p && fs.existsSync(p));
 if (!chrome) stop('Chrome was not found. Set CHROME to the full path of the browser.');
 
-const FPS = 60, VIEW = [1920, 1080], W = 3840, H = 2160; // always drawn at 4K; the 1080p file is scaled down from it
+const FPS = 60, VIEW = [1920, 1080], [W, H] = fast ? VIEW : [3840, 2160]; // normally drawn at 4K, and the 1080p file is scaled down from it
 const AFTER = 63.5; // seconds that --full adds after the presentation
 
 // Replaces the page's clocks. Once armed, time only moves when __step() is called, one video frame at a time.
