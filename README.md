@@ -14,6 +14,7 @@ supports the format.
 | [backend-hardening](skills/backend-hardening) | Audits a backend or API for security vulnerabilities, stability bugs, and design flaws, explains each one in plain language, then fixes them on request. Any language or framework. |
 | [database-design](skills/database-design) | Reviews a database for schema, indexing, query, and migration-safety problems and fixes them on request — or designs a new schema from scratch. Postgres, MySQL, SQLite, MongoDB. |
 | [not-a-demo](skills/not-a-demo) | Makes AI-built web apps look designed and behave like shipped software: a written design direction, every loading, empty and error state, real UI copy, purposeful motion, server-side auth and data checks, and speed from browser to database. |
+| [floor-plan-to-house](skills/floor-plan-to-house) | Turns a floor plan into a furnished 3D house in one HTML file: a blueprint that builds itself room by room, dollhouse, walk and tour views, three interior styles, evening light, and 4K video recording. |
 
 ## Install
 
