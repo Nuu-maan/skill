@@ -37,7 +37,7 @@ EF Core**.
 ## Install
 
 ```bash
-npx skills add https://qala.lol/numan/database-design
+npx skills add Nuu-maan/skill --skill database-design
 ```
 
 Works in any agent that supports the [Agent Skills standard](https://agentskills.io) — Claude Code,
