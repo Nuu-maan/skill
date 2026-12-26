@@ -893,3 +893,130 @@ def linear(o):
     for f in curves(o):
         for k in f.keyframe_points:
             k.interpolation = "LINEAR"
+
+
+def aim(o, d):
+    """Point a light or camera along d."""
+    o.rotation_euler = Vector(d).to_track_quat("-Z", "Y").to_euler()
+    return o
+
+
+def direction(az, el):
+    """Unit vector toward the sun or moon. Degrees, az 0 = +Y."""
+    a, e = math.radians(az), math.radians(el)
+    return Vector((math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)))
+
+
+def lamp(name, kind, c, at=(0, 0, 0), energy=100, color=(1, 1, 1), size=.1):
+    d = bpy.data.lights.new(name, kind)
+    d.energy, d.color = energy, color
+    if kind == "SUN":
+        d.angle = size
+    elif kind == "AREA":
+        d.size = size
+    else:
+        d.shadow_soft_size = size
+    o = bpy.data.objects.new(name, d)
+    o.location = at
+    o.visible_camera, o.visible_glossy = False, kind == "SUN" or size < .1    # a bare lamp shows as a glowing ball: model the bulb or shade instead
+    c.objects.link(o)
+    return o
+
+
+def sun(c, az=20, el=12, energy=6, color=(1, .56, .28), soft=.7):
+    """soft is the disc in degrees: .53 is the real sun, 3 a hazy one, 70 an overcast sky."""
+    return aim(lamp("sun", "SUN", c, energy=energy, color=color, size=math.radians(soft)), -direction(az, el))
+
+
+def moon(c, az=-35, el=38, energy=.32):
+    """Moonlight is reflected sunlight. It reads as night because it is dim, slightly blue and hard-edged, next to warm lamps."""
+    return aim(lamp("moon", "SUN", c, energy=energy, color=(.60, .74, 1), size=math.radians(.6)), -direction(az, el))
+
+
+def fire(name, c, at, kelvin=1900, watts=40, size=.08, flicker=.25, seed=0):
+    """A flame: blackbody colour, inverse square falloff (Blender's default) and uneven flicker with its own rhythm."""
+    o = lamp(name, "POINT", c, at, watts, size=size)
+    o.data.use_temperature, o.data.temperature = True, kelvin
+    if flicker:
+        p = seed * 7.31 + 1
+        f = o.data.driver_add("energy").driver
+        f.expression = f"{watts}*(1+{flicker}*(.5*sin(frame*.31+{p:.2f})+.3*sin(frame*.83+{p * 2:.2f})+.2*sin(frame*2.1+{p * 3:.2f})))"
+    return o
+
+
+def shaft(c, at, to, watts=3e5, angle=38, color=(1, .62, .34), holes=11):
+    """God ray: a spot broken into beams by a noise pattern. It only shows inside mist()."""
+    o = aim(lamp("god ray", "SPOT", c, at, watts, color, .15), Vector(to) - Vector(at))
+    o.data.spot_size, o.data.spot_blend, o.data.use_nodes = math.radians(angle), .6, True
+    nt = o.data.node_tree
+    nt.nodes.clear()
+    k = rng(nt, tex(nt, nd(nt, "ShaderNodeTexCoord").outputs["Normal"], holes, 1.5), .53, .60)
+    nt.links.new(nd(nt, "ShaderNodeEmission", {"Strength": k}).outputs[0], nd(nt, "ShaderNodeOutputLight").inputs[0])
+    return o
+
+
+def sky(stops=((0, (.62, .27, .16)), (.07, (.66, .32, .22)), (.17, (.27, .25, .34)), (.36, (.10, .14, .29)), (1, (.018, .035, .11))),
+        toward=None, glow=(1, .42, .15), power=1.1, stars=0.0, disc=0.0, clouds=0.0, cloud=((.95, .62, .50), (.30, .27, .36))):
+    """Gradient sky by height, with a halo and a disc of light around `toward`, and stars for night.
+    `clouds` 0..1 paints thin far clouds, lit and shaded in the two `cloud` colors. They cost nothing; use clouds() to fly through them."""
+    s = bpy.context.scene
+    w = s.world = bpy.data.worlds.new("sky")
+    w.use_nodes = True
+    nt = w.node_tree
+    nt.nodes.clear()
+    D = nd(nt, "ShaderNodeTexCoord").outputs["Generated"]
+    z = nd(nt, "ShaderNodeSeparateXYZ", {0: D}).outputs[2]
+    r = nd(nt, "ShaderNodeValToRGB", {0: z})
+    e = r.color_ramp.elements
+    e[0].position, e[0].color, e[1].position, e[1].color = stops[0][0], (*stops[0][1], 1), stops[-1][0], (*stops[-1][1], 1)
+    for p, col in stops[1:-1]:
+        e.new(p).color = (*col, 1)
+    col = r.outputs[0]
+
+    def plus(k, tint):
+        return mix(nt, 1, col, nd(nt, "ShaderNodeMix", {0: k, 6: (0, 0, 0, 1), 7: (*tint, 1)}, data_type="RGBA", clamp_factor=False).outputs[2], "ADD")
+    if toward is not None:
+        dot = nd(nt, "ShaderNodeVectorMath", {0: D, 1: Vector(toward).normalized()}, operation="DOT_PRODUCT").outputs["Value"]
+        k = ma(nt, "MULTIPLY", ma(nt, "POWER", ma(nt, "MAXIMUM", dot, 0), 28), .75)
+        if disc:
+            k = ma(nt, "ADD", k, ma(nt, "MULTIPLY", rng(nt, dot, .99955, .9998), disc))
+        col = plus(k, glow)
+    if clouds:
+        s3 = nd(nt, "ShaderNodeSeparateXYZ", {0: D}).outputs
+        far = ma(nt, "ADD", ma(nt, "MAXIMUM", s3[2], 0), .16)
+        q = nd(nt, "ShaderNodeCombineXYZ", {0: ma(nt, "DIVIDE", s3[0], far), 1: ma(nt, "MULTIPLY", ma(nt, "DIVIDE", s3[1], far), 1.7), 2: ma(nt, "MULTIPLY", seconds(nt), .004)}).outputs[0]
+        lit = vm(nt, "ADD", q, tuple(Vector(toward or (0, 0, 1)) * .10))
+        n1, n2 = (tex(nt, v, 1.15, 8, .60, .5) for v in (q, lit))
+        k = ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", rng(nt, n1, .66 - .26 * clouds, .86 - .26 * clouds), rng(nt, s3[2], .02, .10)), .85)
+        col = mix(nt, k, col, mix(nt, rng(nt, ma(nt, "SUBTRACT", n1, n2), -.05, .07), cloud[1], cloud[0]))
+    if stars:
+        v = nd(nt, "ShaderNodeTexVoronoi", {"Vector": D, "Scale": 130})
+        b = nd(nt, "ShaderNodeSeparateColor", {0: v.outputs["Color"]}).outputs[0]
+        k = ma(nt, "MULTIPLY", rng(nt, v.outputs["Distance"], .05, .012), ma(nt, "MULTIPLY", ma(nt, "POWER", b, 9), rng(nt, z, .0, .25)))
+        col = plus(ma(nt, "MULTIPLY", k, stars), (.85, .92, 1))
+    nt.links.new(nd(nt, "ShaderNodeBackground", {0: col, 1: power}).outputs[0], nd(nt, "ShaderNodeOutputWorld").inputs[0])
+    return w
+
+
+MOODS = {   # sky stops, sun or moon (energy, color, softness), height of the light, exposure, painted clouds, stars
+    "midday": (((0, (.72, .80, .88)), (.12, (.42, .60, .85)), (.5, (.16, .33, .68)), (1, (.07, .18, .48))), (5, (1, .95, .87), 1), 48, -.35, .5, 0),
+    "golden": (((0, (.86, .52, .30)), (.07, (.80, .50, .36)), (.20, (.46, .42, .50)), (.45, (.20, .29, .48)), (1, (.07, .13, .32))), (6, (1, .62, .34), 1.5), 17, 0, .5, 0),
+    "overcast": (((0, (.62, .66, .70)), (.3, (.52, .57, .63)), (1, (.38, .44, .52))), (1.3, (.92, .96, 1), 50), 55, 0, 0, 0),
+    "blue hour": (((0, (.42, .29, .29)), (.06, (.30, .26, .35)), (.20, (.115, .15, .29)), (.5, (.036, .06, .155)), (1, (.014, .026, .08))), (1.3, (.42, .58, 1), 1), 32, .55, .35, 10),
+    "night": (((0, (.10, .12, .20)), (.15, (.05, .075, .16)), (.5, (.020, .036, .10)), (1, (.010, .018, .055))), (1.6, (.42, .58, 1), .8), 38, .9, .3, 18),
+}
+
+
+def mood(c, when="golden", side=-50):
+    """Sky, main light and exposure that belong together: midday, golden, overcast, blue hour or night.
+    `side` is where the light stands seen from the active camera, in degrees: -50 front left (shows shape), 90 right, 150 behind the subject.
+    Call it after camera() and cycles()."""
+    stops, (energy, color, soft), el, exposure, far, stars = MOODS[when]
+    cam = bpy.context.scene.camera
+    bpy.context.view_layer.update()
+    ahead = cam.matrix_world.to_3x3() @ Vector((0, 0, -1))
+    az = math.degrees(math.atan2(ahead.x, ahead.y)) + 180 - side
+    o = sun(c, az, el, energy, color, soft)
+    sky(stops, toward=direction(az, el), glow=tuple(k * (.5 if when in ("overcast", "blue hour", "night") else 1) for k in color), power=1.0, stars=stars, clouds=far)
+    bpy.context.scene.view_settings.exposure = exposure
+    return o
