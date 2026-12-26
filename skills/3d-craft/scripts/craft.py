@@ -498,3 +498,85 @@ def cut(o, cutter):
     bpy.data.meshes.remove(old), bpy.data.objects.remove(cutter)
     assert len(me.polygons), f"nothing left of {o.name}: turn the cutter's faces outward"
     return o
+
+
+def rooms(name, w=2.4, h=3.0, d=3.2, lit=.6, warm=(1, .62, .30), power=2.2):
+    """Interior mapping: one flat pane shows a room behind every w x h cell. The pane faces local -Y and starts at x = z = 0."""
+    m, nt = new_mat(name)
+    P = nd(nt, "ShaderNodeTexCoord").outputs["Object"]
+    r = nd(nt, "ShaderNodeVectorTransform", {0: scale(nt, nd(nt, "ShaderNodeNewGeometry").outputs["Incoming"], -1)}, vector_type="VECTOR", convert_from="WORLD", convert_to="OBJECT").outputs[0]
+    p, q = (nd(nt, "ShaderNodeSeparateXYZ", {0: v}).outputs for v in (P, r))
+    x, z = ma(nt, "FLOORED_MODULO", p[0], w), ma(nt, "FLOORED_MODULO", p[2], h)
+    rx, ry, rz = ma(nt, "ADD", q[0], 1e-5), ma(nt, "MAXIMUM", q[1], 1e-3), ma(nt, "ADD", q[2], 1e-5)
+    tx = ma(nt, "DIVIDE", ma(nt, "SUBTRACT", ma(nt, "MULTIPLY", ma(nt, "GREATER_THAN", rx, 0), w), x), rx)
+    tz = ma(nt, "DIVIDE", ma(nt, "SUBTRACT", ma(nt, "MULTIPLY", ma(nt, "GREATER_THAN", rz, 0), h), z), rz)
+    ty = ma(nt, "DIVIDE", d, ry)
+    t = ma(nt, "MINIMUM", ma(nt, "MINIMUM", tx, tz), ty)
+    hx, hy, hz = ma(nt, "ADD", x, ma(nt, "MULTIPLY", rx, t)), ma(nt, "MULTIPLY", ry, t), ma(nt, "ADD", z, ma(nt, "MULTIPLY", rz, t))
+    cell = nd(nt, "ShaderNodeCombineXYZ", {0: ma(nt, "FLOOR", ma(nt, "DIVIDE", p[0], w)), 1: ma(nt, "FLOOR", ma(nt, "DIVIDE", p[2], h))}).outputs[0]
+    rnd = nd(nt, "ShaderNodeTexWhiteNoise", {"Vector": cell})
+    wall = mix(nt, .45, (.62, .50, .36), rnd.outputs["Color"], "MULTIPLY")
+    H = nd(nt, "ShaderNodeCombineXYZ", {0: ma(nt, "ADD", hx, ma(nt, "MULTIPLY", rnd.outputs["Value"], 40)), 1: hy, 2: hz}).outputs[0]
+    shelf = nd(nt, "ShaderNodeTexBrick", {"Vector": nd(nt, "ShaderNodeCombineXYZ", {0: hx, 1: hz, 2: 0}).outputs[0], "Color1": (.10, .05, .03, 1), "Color2": (.55, .30, .16, 1), "Mortar": (.03, .015, .01, 1), "Scale": 1, "Brick Width": .16, "Row Height": .5, "Mortar Size": .035}).outputs[0]
+    back = mix(nt, ma(nt, "MULTIPLY", ma(nt, "LESS_THAN", hz, h * .55), ma(nt, "GREATER_THAN", rnd.outputs["Value"], .4)), wall, shelf)
+    col = mix(nt, ma(nt, "LESS_THAN", ty, ma(nt, "ADD", ma(nt, "MINIMUM", tx, tz), 1e-4)), wall, back)
+    ground = ma(nt, "MULTIPLY", ma(nt, "LESS_THAN", tz, ma(nt, "MINIMUM", tx, ty)), ma(nt, "LESS_THAN", rz, 0))
+    col = mix(nt, ground, col, mix(nt, tex(nt, vm(nt, "MULTIPLY", H, (9, 1, 1)), 1, 4), (.20, .10, .05), (.09, .045, .02)))
+    side = ma(nt, "LESS_THAN", tx, ma(nt, "MINIMUM", tz, ty))
+    corner = 1
+    for a, b in ((hx, w), (hy, d), (hz, h)):
+        e = ma(nt, "MINIMUM", a, ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", b, a)))
+        e = ma(nt, "MAXIMUM", ma(nt, "LESS_THAN", e, .004), rng(nt, e, 0, .55, .30, 1))
+        corner = ma(nt, "MULTIPLY", corner, e)
+    k = ma(nt, "MULTIPLY", corner, ma(nt, "SUBTRACT", 1, ma(nt, "MULTIPLY", side, .5)))
+    col = mix(nt, 1, col, nd(nt, "ShaderNodeCombineColor", {0: k, 1: k, 2: k}).outputs[0], "MULTIPLY")
+    lamp = nd(nt, "ShaderNodeVectorMath", {0: nd(nt, "ShaderNodeCombineXYZ", {0: hx, 1: hy, 2: hz}).outputs[0], 1: (w / 2, d * .55, h * .8)}, operation="DISTANCE").outputs["Value"]
+    fall = ma(nt, "DIVIDE", 1, ma(nt, "ADD", .35, ma(nt, "MULTIPLY", lamp, lamp)))
+    on = mix(nt, ma(nt, "LESS_THAN", nd(nt, "ShaderNodeTexWhiteNoise", {"Vector": vm(nt, "ADD", cell, (7, 3, 0))}).outputs["Value"], lit), (.035, .05, .09), warm)
+    glow = nd(nt, "ShaderNodeEmission", {0: mix(nt, 1, col, on, "MULTIPLY"), 1: ma(nt, "MULTIPLY", fall, power)}).outputs[0]
+    glass = nd(nt, "ShaderNodeBsdfGlossy", {0: (1, 1, 1, 1), 1: .04}).outputs[0]
+    f = nd(nt, "ShaderNodeFresnel", {0: 1.45}).outputs[0]
+    nt.links.new(nd(nt, "ShaderNodeMixShader", {0: f, 1: glow, 2: glass}).outputs[0], nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def building(name, c, bays=4, floors=3, wall="wall", trim="trim", glass="rooms", bay=2.4, floor=3.0, depth=7, M=Matrix(), seed=0):
+    """Parametric facade: piers, sills, lintels, shutters and a cornice around one interior-mapped pane."""
+    r, b = random.Random(seed), Build()
+    W, H = bays * bay, floors * floor
+    b.box((W / 2, depth / 2 + .25, H / 2), (W, depth - .02, H), wall, .04)
+    b.sheet(lambda u, v: (u * W, 0, v * H), 1, 1, glass)
+    for i in range(bays + 1):
+        b.box((i * bay, -.10, H / 2), (.75, .7, H), wall, .04)
+    for j in range(floors):
+        z = j * floor
+        b.box((W / 2, -.10, z + .40), (W, .68, .80), wall, .03)
+        b.box((W / 2, -.10, z + floor - .22), (W, .68, .44), wall, .03)
+        for i in range(bays):
+            x = (i + .5) * bay
+            b.box((x, -.38, z + .84), (bay - .55, .34, .10), trim, .02)
+            for k in (-1, 1):
+                b.box((x + k * (bay / 2 - .42), -.42, z + 1.72), (.10, .10, 1.72), trim, .015)
+            b.box((x, -.12, z + 1.72), (.06, .08, 1.72), trim, .01), b.box((x, -.12, z + 1.95), (bay - .7, .08, .06), trim, .01)
+            if r.random() < .35:
+                b.box((x + bay * .30, -.66, z + 1.72), (.05, .52, 1.6), trim, .015)
+    b.box((W / 2, depth / 2 - .15, H + .15), (W + .5, depth + .9, .30), trim, .05)
+    b.box((W / 2, depth / 2, H + .55), (W + .2, depth + .3, .5), wall, .05)
+    return b.obj(name, c, M)
+
+
+def city(c, rows=4, cols=5, street=7, wall=("wall",), seed=1, **kw):
+    """Blocks along a street grid. Heights follow noise, so the skyline has a centre instead of random spikes."""
+    r, out = random.Random(seed), []
+    kinds = {}
+    for j in range(rows):
+        x = 0
+        for i in range(cols):
+            tall = noise.noise(Vector((i * .45, j * .45, seed))) * .5 + .5
+            key = (r.choice((3, 4, 5)), 2 + int(tall * 6), r.choice(wall))
+            if key not in kinds:
+                kinds[key] = building(f"house {key}", c, key[0], key[1], key[2], seed=len(kinds), **kw).data
+                bpy.data.objects.remove(bpy.data.objects[f"house {key}"])
+            out.append(place(kinds[key], "house", c, T((x + r.uniform(0, .6), j * (9 + street) + r.uniform(-.3, .3), 0))))
+            x += key[0] * 2.4 + r.choice((.9, .9, street))
+    return out
