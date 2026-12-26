@@ -1020,3 +1020,101 @@ def mood(c, when="golden", side=-50):
     sky(stops, toward=direction(az, el), glow=tuple(k * (.5 if when in ("overcast", "blue hour", "night") else 1) for k in color), power=1.0, stars=stars, clouds=far)
     bpy.context.scene.view_settings.exposure = exposure
     return o
+
+
+def volume(name, c, lo, hi, density, color=(.93, .92, .95), aniso=.5):
+    """A box of air. density(nt, P, t) returns a node socket or number."""
+    m, nt = new_mat(unused(name))
+    P = nd(nt, "ShaderNodeNewGeometry").outputs["Position"]
+    v = nd(nt, "ShaderNodeVolumePrincipled", {"Color": (*color, 1), "Density": density(nt, P, seconds(nt)), "Anisotropy": aniso}).outputs[0]
+    nt.links.new(v, nd(nt, "ShaderNodeOutputMaterial").inputs["Volume"])
+    q = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(q, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    me.materials.append(m)
+    o = place(me, name, c)
+    o.display_type = "BOUNDS"
+    return o
+
+
+def z_of(nt, P): return nd(nt, "ShaderNodeSeparateXYZ", {0: P}).outputs[2]
+
+
+def drift(nt, P, t, v): return vm(nt, "ADD", P, scale(nt, nd(nt, "ShaderNodeCombineXYZ", {0: v[0], 1: v[1], 2: v[2]}).outputs[0], ma(nt, "MULTIPLY", t, -1)))
+
+
+def mist(c, lo, hi, amount=.03, height=2.4, wind=(.25, .6, 0), puff=.13, floor=0.0):
+    """Volumetric fog in drifting puffs, thickest at `floor`."""
+    def d(nt, P, t):
+        k = rng(nt, tex(nt, vm(nt, "MULTIPLY", drift(nt, P, t, wind), (1, .7, 2.2)), puff, 4, .55, .6), .40, .68)
+        low = ma(nt, "EXPONENT", ma(nt, "DIVIDE", ma(nt, "SUBTRACT", floor, z_of(nt, P)), height))
+        return ma(nt, "MULTIPLY", ma(nt, "ADD", ma(nt, "MULTIPLY", k, low), ma(nt, "MULTIPLY", low, .15)), amount)
+    return volume("mist", c, lo, hi, d, aniso=.55)
+
+
+def clouds(c, lo, hi, amount=.05, puff=.0135, cover=.56, wind=(1.5, 0, 0)):
+    """Volumetric cloud bank: flat base, billowing top."""
+    a, b = lo[2], hi[2]
+
+    def d(nt, P, t):
+        z = z_of(nt, P)
+        n = tex(nt, vm(nt, "MULTIPLY", drift(nt, P, t, wind), (1, 1, 2.3)), puff, 8, .58, .25)
+        shape = ma(nt, "MULTIPLY", rng(nt, z, a, a + (b - a) * .2), rng(nt, z, b, a + (b - a) * .45))
+        return ma(nt, "MULTIPLY", rng(nt, ma(nt, "ADD", n, ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", shape, 1), .3)), 1 - cover + .06, 1 - cover + .2), amount)
+    o = volume("clouds", c, lo, hi, d, (1, .97, .95), .4)
+    o.visible_shadow = False
+    return o
+
+
+def vapor(c, at, height=2.0, radius=.25, amount=14.0, rise=.6):
+    """Steam or smoke marched through a rising, twisting column of noise. No simulation to bake."""
+    x, y, z0 = at
+    R = radius * 3.2
+
+    def d(nt, P, t):
+        p = vm(nt, "SUBTRACT", P, at)
+        s = nd(nt, "ShaderNodeSeparateXYZ", {0: p}).outputs
+        up = ma(nt, "DIVIDE", s[2], height)
+        q = drift(nt, p, t, (0, 0, rise))
+        sway = scale(nt, vm(nt, "SUBTRACT", nd(nt, "ShaderNodeTexNoise", {"Vector": q, "Scale": 1.1 / radius * .35, "Detail": 2}).outputs[1], (.5, .5, .5)), ma(nt, "MULTIPLY", up, radius * 5))
+        b = nd(nt, "ShaderNodeSeparateXYZ", {0: vm(nt, "ADD", p, sway)}).outputs
+        r = ma(nt, "SQRT", ma(nt, "ADD", ma(nt, "MULTIPLY", b[0], b[0]), ma(nt, "MULTIPLY", b[1], b[1])))
+        wide = ma(nt, "MULTIPLY", ma(nt, "ADD", .35, ma(nt, "MULTIPLY", up, 1.5)), radius)
+        body = rng(nt, ma(nt, "DIVIDE", r, wide), 1, .1)
+        n = rng(nt, tex(nt, vm(nt, "MULTIPLY", q, (1, 1, .6)), .9 / radius, 6, .62, .8), .42, .66)
+        return ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", body, n), rng(nt, up, 1, .15)), amount)
+    return volume("vapor", c, (x - R, y - R, z0), (x + R, y + R, z0 + height), d, (.95, .95, .97), .3)
+
+
+def haze(c, at, width=1.2, height=1.6, amount=1.0, facing=(0, -1, 0)):
+    """Heat haze: a clear pane that bends what is behind it with rising noise. Put it between the fire and the camera."""
+    m, nt = new_mat(unused("heat haze"))
+    P = nd(nt, "ShaderNodeNewGeometry").outputs["Position"]
+    uv = nd(nt, "ShaderNodeSeparateXYZ", {0: nd(nt, "ShaderNodeTexCoord").outputs["Generated"]}).outputs
+    soft = ma(nt, "MULTIPLY", rng(nt, ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", uv[0], .5)), .5, .15), ma(nt, "MULTIPLY", rng(nt, uv[2], 0, .15), rng(nt, uv[2], 1, .3)))
+    h = tex(nt, vm(nt, "MULTIPLY", drift(nt, P, seconds(nt), (0, 0, 1.4)), (1, 1, .45)), 7, 2)
+    n = nd(nt, "ShaderNodeBump", {"Strength": ma(nt, "MULTIPLY", soft, amount), "Distance": .9, "Height": h}).outputs[0]
+    b = nd(nt, "ShaderNodeBsdfRefraction", {"Color": (1, 1, 1, 1), "Roughness": 0, "IOR": 1.02, "Normal": n}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: nd(nt, "ShaderNodeLightPath").outputs["Is Camera Ray"], 1: nd(nt, "ShaderNodeBsdfTransparent").outputs[0], 2: b}).outputs[0]
+    nt.links.new(s, nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    b = Build()
+    b.sheet(lambda u, v: ((u - .5) * width, 0, v * height), 1, 1, m.name)
+    return b.obj("heat haze", c, T(at) @ Vector(facing).to_track_quat("-Y", "Z").to_matrix().to_4x4())
+
+
+def embers(name, c, at, source, count=400, life=70, speed=1.2, spread=.3, gravity=-.06, frames=240, seed=0):
+    """Particle simulation: sparks, petals, snow, dust. `source` is the object to copy; negative gravity rises."""
+    b = Build()
+    b.sheet(lambda u, v: ((u - .5) * spread, (v - .5) * spread, 0), 2, 2, source.data.materials[0].name)
+    o = b.obj(name, c, T(at))
+    o.modifiers.new("particles", "PARTICLE_SYSTEM")
+    s = o.particle_systems[0]
+    s.seed = seed
+    p = s.settings
+    p.count, p.frame_start, p.frame_end, p.lifetime, p.lifetime_random = count, -life, frames, life, .5
+    p.normal_factor, p.factor_random, p.brownian_factor, p.drag_factor = speed, speed * .35, 1.6, .12
+    p.effector_weights.gravity = gravity
+    p.render_type, p.instance_object, p.particle_size, p.size_random = "OBJECT", source, 1, .6
+    p.use_rotations, p.rotation_factor_random, p.angular_velocity_factor = True, 1, 2
+    o.show_instancer_for_render = o.show_instancer_for_viewport = False
+    return o
