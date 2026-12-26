@@ -1118,3 +1118,172 @@ def embers(name, c, at, source, count=400, life=70, speed=1.2, spread=.3, gravit
     p.use_rotations, p.rotation_factor_random, p.angular_velocity_factor = True, 1, 2
     o.show_instancer_for_render = o.show_instancer_for_viewport = False
     return o
+
+
+def camera(name, c, at, look, lens=35, focus=None, fstop=2.0, squeeze=1.0):
+    """Depth of field focused on `look` unless a distance is given. squeeze 2 makes anamorphic oval blur."""
+    d = bpy.data.cameras.new(name)
+    o = bpy.data.objects.new(name, d)
+    d.lens, d.clip_end = lens, 3000
+    d.dof.use_dof, d.dof.aperture_fstop, d.dof.aperture_ratio = True, fstop, squeeze
+    d.dof.focus_distance = focus or (Vector(look) - Vector(at)).length
+    o.location = at
+    c.objects.link(o)
+    bpy.context.scene.camera = aim(o, Vector(look) - Vector(at))
+    return o
+
+
+def corners(objects):
+    bpy.context.view_layer.update()
+    return [o.matrix_world @ Vector(p) for o in objects for p in o.bound_box]
+
+
+def fit(cam, *objects, margin=1.18):
+    """Moves the camera along its own view until all of the objects are inside the picture, whatever its shape. Set the picture size first."""
+    pts = corners(objects)
+    mid = sum(pts, Vector()) / len(pts)
+    flat = [k for p in pts for k in (mid + (p - mid) * margin)]
+    was = cam.location.copy()
+    cam.location = cam.camera_fit_coords(bpy.context.evaluated_depsgraph_get(), flat)[0]
+    cam.data.dof.focus_distance = max(.1, cam.data.dof.focus_distance + (cam.location - was).dot(cam.matrix_world.to_3x3() @ Vector((0, 0, 1))))
+    bpy.context.view_layer.update()
+    return cam
+
+
+def seen(columns=36, rows=64):
+    """What the camera looks at: the share of the picture each object fills. Air boxes are looked through."""
+    s = bpy.context.scene
+    dg, cam = bpy.context.evaluated_depsgraph_get(), s.camera
+    a, b, _, d = cam.data.view_frame(scene=s)
+    M, eye, share = cam.matrix_world, cam.matrix_world.translation, {}
+    for i in range(columns):
+        for j in range(rows):
+            to = (M @ (d + (a - d) * ((i + .5) / columns) + (b - a) * ((j + .5) / rows)) - eye).normalized()
+            at = eye
+            for _ in range(12):
+                hit, p, _, _, o, _ = s.ray_cast(dg, at, to)
+                if not hit:
+                    break
+                if o.display_type != "BOUNDS" and not o.original.hide_render:
+                    share[o.name] = share.get(o.name, 0) + 1 / columns / rows
+                    break
+                at = p + to * .01
+    return share
+
+
+def review(path, *subject, also=()):
+    """Looks at a finished picture and says what is wrong: too dark, burnt out, flat, or the subject cut off, tiny or hidden in shade.
+    `also`: other things the request names, such as the sea; they need not fit, only be seen."""
+    from bpy_extras.object_utils import world_to_camera_view
+    s = bpy.context.scene
+    im = bpy.data.images.load(path, check_existing=False)
+    w, h = im.size
+    px = np.empty(w * h * 4, np.float32)
+    im.pixels.foreach_get(px)
+    bpy.data.images.remove(im)
+    g = px.reshape(h, w, 4)[..., :3] @ np.array((.2126, .7152, .0722), np.float32)
+    say = []
+    if np.median(g) < .16:
+        say.append(f"TOO DARK: half of the picture is under {np.median(g):.2f}. Raise the light or the exposure")
+    if (g > .97).mean() > .10:
+        say.append(f"BURNT OUT: {(g > .97).mean():.0%} is pure white. Lower the light or the exposure")
+    if np.percentile(g, 95) - np.percentile(g, 5) < .22:
+        say.append("FLAT: dark and light parts are too close. Give the light one direction and move it to the side")
+    M = s.camera.matrix_world
+    ahead = M.to_3x3() @ Vector((0, 0, -1))
+    hit, p, face, _, o, _ = s.ray_cast(bpy.context.evaluated_depsgraph_get(), M.translation, ahead)
+    if hit and o.display_type != "BOUNDS" and (p - M.translation).length < (1 if face.dot(ahead) > 0 else .25):   # a face seen from its back: inside a rock
+        say.append(f"CAMERA BLOCKED: {o.name} is {(p - M.translation).length:.2f} m in front of the lens, or the camera is inside it. Move the camera")
+    share = seen() if subject or also else {}
+    for o in (*subject, *also):
+        if share.get(o.name, 0) < .015:
+            say.append(f"NOT SEEN: {o.name} fills {share.get(o.name, 0):.1%} of the picture. Raise or move the camera, or clear what stands in front")
+    if subject:
+        q = [world_to_camera_view(s, s.camera, p) for p in corners(subject)]
+        x0, x1, y0, y1 = min(p.x for p in q), max(p.x for p in q), min(p.y for p in q), max(p.y for p in q)
+        if min(x0, y0) < 0 or max(x1, y1) > 1 or min(p.z for p in q) < 0:
+            say.append(f"CUT OFF: the subject reaches x {x0:.2f} to {x1:.2f}, y {y0:.2f} to {y1:.2f}; the picture is 0 to 1. Use fit()")
+        elif max(x1 - x0, y1 - y0) < .35:
+            say.append(f"SMALL: the subject fills only {max(x1 - x0, y1 - y0):.0%} of the picture. Go closer or use fit()")
+        a = g[int(max(0, y0) * h):max(int(min(1, y1) * h), 1), int(max(0, x0) * w):max(int(min(1, x1) * w), 1)]
+        if a.size and np.percentile(a, 85) < .25:
+            say.append("SUBJECT IN SHADE: light it from the camera's side, for example mood(side=-50)")
+    print("REVIEW", "; ".join(say) or "nothing measurable is wrong. Now look at it yourself")
+    return say
+
+
+def adapt(keys):
+    """Eye adaptation: [(frame, stops)]. Going dark takes the eye longer (2 s) than going bright (half a second)."""
+    v = bpy.context.scene.view_settings
+    for f, e in keys:
+        v.exposure = e
+        v.keyframe_insert("exposure", frame=f)
+
+
+def finish(toward=None, rays=.35, bloom=.13, streak=0.0, warm=(1.07, 1.0, .93), cool=(.985, .995, 1.02), vignette=1.0, saturation=1.03, fringe=.002):
+    """Cinematic finish: sun beams (toward), bloom, anamorphic streaks, warm lights over cool shadows, vignette, lens fringe."""
+    s = bpy.context.scene
+    g = bpy.data.node_groups.new("cinematic finish", "CompositorNodeTree")
+    g.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    layers = g.nodes.new("CompositorNodeRLayers")
+    img = layers.outputs["Image"]
+    if toward is not None and rays:                       # only open sky feeds the beams, so trees and roofs cut shafts into them
+        from bpy_extras.object_utils import world_to_camera_view
+        bpy.context.view_layer.use_pass_z = True
+        bpy.context.view_layer.update()
+        p = world_to_camera_view(s, s.camera, s.camera.matrix_world.translation + Vector(toward) * 1000)
+        if p.z > 0:
+            far = nd(g, "CompositorNodeBlur", {0: ma(g, "GREATER_THAN", layers.outputs["Depth"], 5000), "Size": (9, 9)}).outputs[0]
+            beams = nd(g, "CompositorNodeGlare", {"Image": mix(g, ma(g, "GREATER_THAN", far, .93), (0, 0, 0, 1), img), "Type": "Sun Beams", "Threshold": .75, "Smoothness": .3, "Strength": 1, "Size": .55, "Tint": (1, .74, .48, 1), "Sun Position": (p.x, p.y)})
+            img = mix(g, 1, img, nd(g, "CompositorNodeExposure", {0: beams.outputs["Glare"], 1: math.log2(rays)}).outputs[0], "ADD")
+    if bloom:
+        img = nd(g, "CompositorNodeGlare", {"Image": img, "Type": "Bloom", "Threshold": 1.2, "Strength": bloom, "Size": .45}).outputs[0]
+    if streak:
+        img = nd(g, "CompositorNodeGlare", {"Image": img, "Type": "Streaks", "Threshold": 4, "Strength": streak, "Streaks": 2, "Streaks Angle": 0, "Fade": .94, "Tint": (.55, .75, 1, 1)}).outputs[0]
+    img = nd(g, "CompositorNodeColorBalance", {0: img, 4: (*cool, 1), 8: (*warm, 1)}).outputs[0]
+    img = nd(g, "CompositorNodeHueSat", {0: img, "Saturation": saturation}).outputs[0]
+    if vignette:
+        w = s.render.resolution_x * s.render.resolution_percentage / 100
+        mask = nd(g, "CompositorNodeBlur", {0: nd(g, "CompositorNodeEllipseMask", {"Size": (.92, .86)}).outputs[0], "Size": (w * .22, w * .22), "Type": "Fast Gaussian"}).outputs[0]
+        img = mix(g, mask, nd(g, "CompositorNodeExposure", {0: img, 1: -vignette}).outputs[0], img)
+    if fringe:
+        img = nd(g, "CompositorNodeLensdist", {0: img, "Distortion": fringe, "Dispersion": fringe, "Fit": True}).outputs[0]
+    g.links.new(img, g.nodes.new("NodeGroupOutput").inputs[0])
+    s.compositing_node_group, s.render.use_compositing = g, True
+    return g
+
+
+def cycles(samples=192, width=1920, height=1080, exposure=0.0, look="AgX - Medium High Contrast", keep=False):
+    """GPU path tracing: real global illumination and ambient occlusion. Low samples and a small size for previews."""
+    s = bpy.context.scene
+    s.render.engine = "CYCLES"
+    p = bpy.context.preferences.addons["cycles"].preferences
+    s.cycles.device = "CPU"
+    for kind in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+        try:
+            p.compute_device_type = kind
+        except TypeError:
+            continue
+        p.get_devices_for_type(kind)
+        if any(d.type == kind for d in p.devices):
+            for d in p.devices:
+                d.use = d.type == kind
+            s.cycles.device = "GPU"
+            break
+    y = s.cycles
+    y.samples, y.use_adaptive_sampling, y.adaptive_threshold, y.use_denoising = samples, True, .02, True
+    y.max_bounces, y.diffuse_bounces, y.glossy_bounces, y.transmission_bounces, y.volume_bounces, y.transparent_max_bounces = 8, 3, 4, 6, 2, 16
+    s.cycles.volume_biased = s.cycles.denoising_use_gpu = True
+    y.sample_clamp_indirect, y.blur_glossy = 6, .5
+    s.render.use_persistent_data = keep                    # faster animation, but keep it off when baking
+    s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = width, height, 100
+    s.view_settings.view_transform, s.view_settings.look, s.view_settings.exposure = "AgX", look, exposure
+    return s
+
+
+def shoot(path):
+    s = bpy.context.scene
+    s.render.image_settings.file_format = "PNG"
+    s.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    return path
