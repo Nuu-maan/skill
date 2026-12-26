@@ -357,3 +357,144 @@ def scatter(name, points, group, coll, M=Matrix()):
     o = place(me, name, coll, M)
     o.modifiers.new("scatter", "NODES").node_group = group
     return o
+
+
+def sdf_blend(src, voxel, smooth=2, displace=0.0, freq=1.0):
+    """Melt overlapping shapes into one surface through an SDF grid, then noise-displace it.
+    Voxels under about .03 can come out empty: build small things ten times larger and scale the object down."""
+    g = bpy.data.node_groups.new("sdf", "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    gi, go = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
+    grid = nd(g, "GeometryNodeMeshToSDFGrid", {"Mesh": gi.outputs[0], "Voxel Size": voxel, "Band Width": 4}).outputs[0]
+    if smooth:
+        grid = nd(g, "GeometryNodeSDFGridFillet", {0: grid, "Iterations": smooth}).outputs[0]
+        grid = nd(g, "GeometryNodeSDFGridMean", {0: grid, "Iterations": smooth}).outputs[0]
+    out = nd(g, "GeometryNodeGridToMesh", {0: grid}).outputs[0]
+    g.links.new(out, go.inputs[0])
+    src.modifiers.new("sdf", "NODES").node_group = g
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(src.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    assert len(me.vertices), f"SDF came out empty: {src.name}"
+    mats = list(src.data.materials)
+    old = src.data
+    src.modifiers.clear()
+    src.data = me
+    bpy.data.meshes.remove(old)
+    bpy.data.node_groups.remove(g)
+    me.materials.clear()
+    for m in mats[:1]:
+        me.materials.append(m)
+    if displace:
+        n = len(me.vertices)
+        co, no = np.empty(n * 3), np.empty(n * 3)
+        me.vertices.foreach_get("co", co)
+        me.vertices.foreach_get("normal", no)
+        co, no = co.reshape(-1, 3), no.reshape(-1, 3)
+        d = np.array([noise.fractal(Vector(p) * freq, .9, 2, 5) for p in co])
+        me.vertices.foreach_set("co", (co + no * d[:, None] * displace).ravel())
+    me.shade_smooth()
+    me.update()
+    return src
+
+
+def displace(o, strength, freq=1.0, octaves=5, squash=1.0):
+    """Noise displacement along the normals. The mesh needs enough vertices to show it.
+    On a terrain it also breaks up cliffs, which a height field alone leaves as smooth folds; squash > 1 makes level ledges."""
+    me = o.data
+    n = len(me.vertices)
+    co, no = np.empty(n * 3), np.empty(n * 3)
+    me.vertices.foreach_get("co", co), me.vertices.foreach_get("normal", no)
+    co, no = co.reshape(-1, 3), no.reshape(-1, 3)
+    d = np.array([noise.fractal(Vector((p[0], p[1], p[2] * squash)) * freq, .9, 2, octaves) for p in co])
+    me.vertices.foreach_set("co", (co + no * d[:, None] * strength).ravel())
+    me.update()
+    return o
+
+
+def fracture(o, sizes=((2.2, .5), (.8, .18)), squash=1.5, seed=0):
+    """Breaks a smooth face into angular blocks: every cell steps in or out and tilts on its own. sizes: (block in metres, how far it moves)."""
+    me = o.data
+    n = len(me.vertices)
+    no = np.empty(n * 3)
+    me.vertices.foreach_get("normal", no)
+    no, out = no.reshape(-1, 3), np.empty((n, 3))
+    for i, v in enumerate(me.vertices):
+        p = v.co + noise.noise_vector(v.co * .9) * .25
+        push = 0
+        for size, far in sizes:
+            q = Vector((p.x, p.y, p.z * squash)) / size + Vector((seed, seed * 2, 0))
+            d, pts = noise.voronoi(q)
+            r = noise.cell_vector(pts[0] * 7.3)
+            push += far * ((r.x - .5) * 1.4 + (q - pts[0]).dot(r - Vector((.5, .5, .5))) * 1.1 - max(0, 1 - (d[1] - d[0]) / .10) * .35)
+        out[i] = v.co + Vector(no[i]) * push
+    me.vertices.foreach_set("co", out.ravel())
+    me.update()
+    return o
+
+
+def ridged(x, y, seed=0):
+    """Ridged fractal height, about 0..1: sharp crests, soft valleys. x and y in ridge widths."""
+    warp = noise.noise_vector(Vector((x * .7, y * .7, seed + 9))) * .35
+    return min(1.2, noise.ridged_multi_fractal(Vector((x + warp.x, y + warp.y, seed)), .95, 2.1, 7, 1, 2) / 2.4)
+
+
+def terrace(h, layers=9, hard=.7, wobble=0.0):
+    """Strata shape: turns a smooth height into ledges and cliffs."""
+    k = h * layers + wobble
+    f = k - math.floor(k)
+    s = min(1, f / (1 - hard * .85))
+    return (math.floor(k) + (s * s * (3 - 2 * s)) * hard + f * (1 - hard) - wobble) / layers
+
+
+def terrain(name, c, material, size=60, n=200, height=14, ridge=22, seed=0, layers=0, shape=None):
+    """Ridged terrain, with layers > 0 for strata ledges. shape(x, y, h) can carve paths, lakes and flat plots."""
+    def f(u, v):
+        x, y = (u - .5) * size, (v - .5) * size
+        h = ridged(x / ridge, y / ridge, seed)
+        if layers:
+            h = terrace(h, layers, .7, .5 * noise.noise(Vector((x, y, seed)) * .12))
+        h = h * height + .25 * noise.fractal(Vector((x, y, seed)) * .5, 1, 2, 4)
+        return x, y, shape(x, y, h) if shape else h
+    b = Build()
+    b.sheet(f, n, n, material)
+    return b.obj(name, c)
+
+
+def strata(name, colors=((.42, .22, .12), (.62, .40, .24), (.30, .15, .09), (.70, .52, .36)), band=1.1, top=None):
+    """Layered rock: warped colour bands on steep faces, `top` (grass, snow, sand) on flat ones."""
+    m, nt = new_mat(name)
+    geo = nd(nt, "ShaderNodeNewGeometry")
+    P = geo.outputs["Position"]
+    z = nd(nt, "ShaderNodeSeparateXYZ", {0: P}).outputs[2]
+    w = ma(nt, "ADD", ma(nt, "DIVIDE", z, band), ma(nt, "MULTIPLY", tex(nt, P, .18, 4), 2.2))
+    fine = tex(nt, vm(nt, "MULTIPLY", P, (1.2, 1.2, 9)), 1.0, 6, .7)
+    r = nd(nt, "ShaderNodeValToRGB", {0: ma(nt, "FRACT", ma(nt, "ADD", ma(nt, "MULTIPLY", w, .37), ma(nt, "MULTIPLY", fine, .25)))})
+    e = r.color_ramp.elements
+    e[0].position, e[0].color = 0, (*colors[0], 1)
+    e[1].position, e[1].color = 1, (*colors[0], 1)
+    for i, col in enumerate(colors[1:], 1):
+        e.new(i / len(colors)).color = (*col, 1)
+    k = ma(nt, "ADD", ma(nt, "MULTIPLY", fine, .9), .5)
+    col = mix(nt, 1, r.outputs[0], nd(nt, "ShaderNodeCombineColor", {0: k, 1: k, 2: k}).outputs[0], "MULTIPLY")
+    if top:
+        up = nd(nt, "ShaderNodeSeparateXYZ", {0: geo.outputs["Normal"]}).outputs[2]
+        flat = rng(nt, ma(nt, "ADD", up, ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", tex(nt, P, 1.7, 5), .5), .35)), .70, .86)
+        col = mix(nt, flat, col, mix(nt, tex(nt, P, 3, 4), top, tuple(c * .55 for c in top)))
+    h = ma(nt, "ADD", ma(nt, "MULTIPLY", fine, 1.2), ma(nt, "MULTIPLY", tex(nt, P, 6, 8, .7), .8))
+    b = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": col, "Roughness": .92, "Normal": nd(nt, "ShaderNodeBump", {"Strength": .8, "Distance": .12, "Height": h}).outputs[0]})
+    nt.links.new(b.outputs[0], nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def cut(o, cutter):
+    """Boolean cut, applied. The cutter is removed."""
+    m = o.modifiers.new("cut", "BOOLEAN")
+    m.operation, m.solver, m.object = "DIFFERENCE", "EXACT", cutter
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    old, o.data = o.data, me
+    o.modifiers.remove(m)
+    bpy.data.meshes.remove(old), bpy.data.objects.remove(cutter)
+    assert len(me.polygons), f"nothing left of {o.name}: turn the cutter's faces outward"
+    return o
