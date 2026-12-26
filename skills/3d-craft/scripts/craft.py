@@ -580,3 +580,141 @@ def city(c, rows=4, cols=5, street=7, wall=("wall",), seed=1, **kw):
             out.append(place(kinds[key], "house", c, T((x + r.uniform(0, .6), j * (9 + street) + r.uniform(-.3, .3), 0))))
             x += key[0] * 2.4 + r.choice((.9, .9, street))
     return out
+
+
+def tree(name, c, bark, M=Matrix(), seed=0, height=2.2, levels=4, spread=.62, droop=.0, thick=.2):
+    """Fractal branching. Returns the object and its twig tips [(point, direction)] for leaves."""
+    r, b, tips = random.Random(seed), Build(), []
+
+    def grow(p, d, length, rad, left):
+        pts, rs, n = [p.copy()], [rad], 5
+        for i in range(n):
+            d = (d + Vector((r.gauss(0, .13), r.gauss(0, .13), r.gauss(0, .06) - droop * (levels - left)))).normalized()
+            p = p + d * length / n
+            pts.append(p.copy()), rs.append(rad * (1 - .42 * (i + 1) / n))
+        b.tube(pts, rs, bark, max(4, 4 + left * 2))
+        if not left:
+            tips.extend((q, d.copy()) for q in pts[1:])
+            return
+        k, a0 = r.choice((2, 3, 3)), r.random() * 6.28
+        side = d.orthogonal().normalized()
+        for i in range(k):
+            a = a0 + i * math.tau / k + r.gauss(0, .3)
+            out = Matrix.Rotation(a, 3, d) @ side
+            grow(p, (d + out * spread * r.uniform(.7, 1.3)).normalized(), length * r.uniform(.66, .84), rs[-1] * .74, left - 1)
+        if left > 1:
+            tips.extend((q, d.copy()) for q in pts[3:])
+    grow(Vector((0, 0, -.15)), Vector((r.gauss(0, .08), r.gauss(0, .08), 1)).normalized(), height, thick, levels)
+    o = b.obj(name, c, M)
+    return o, tips
+
+
+def leaf(name, a, b, tooth=.05):
+    """Alpha-cut leaf: the outline is cut in the shader, so each leaf is only a bent card. Light passes through."""
+    m, nt = new_mat(name)
+    uv = nd(nt, "ShaderNodeSeparateXYZ", {0: nd(nt, "ShaderNodeUVMap").outputs[0]}).outputs
+    u, v = ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", uv[0], .5)), uv[1]
+    wide = ma(nt, "MULTIPLY", ma(nt, "POWER", ma(nt, "SINE", ma(nt, "MULTIPLY", ma(nt, "POWER", v, .8), math.pi)), .9), .47)
+    wide = ma(nt, "SUBTRACT", wide, ma(nt, "MULTIPLY", ma(nt, "FRACT", ma(nt, "MULTIPLY", v, 11)), tooth))
+    inside = ma(nt, "MAXIMUM", ma(nt, "LESS_THAN", u, wide), ma(nt, "MULTIPLY", ma(nt, "LESS_THAN", u, .02), ma(nt, "LESS_THAN", v, .2)))
+    vein = ma(nt, "FRACT", ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", v, ma(nt, "MULTIPLY", u, .7)), 8))
+    vein = ma(nt, "MAXIMUM", rng(nt, vein, .14, .0), rng(nt, u, .03, .01))
+    rnd = nd(nt, "ShaderNodeObjectInfo").outputs["Random"]
+    col = mix(nt, vein, mix(nt, rnd, a, b), tuple(min(1, x * 1.7) for x in a))
+    s = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": col, "Roughness": .5}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: .45, 1: s, 2: nd(nt, "ShaderNodeBsdfTranslucent", {0: col}).outputs[0]}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: inside, 1: nd(nt, "ShaderNodeBsdfTransparent").outputs[0], 2: s}).outputs[0]
+    nt.links.new(s, nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def twig(name, c, material, leaves=6, size=.16, seed=0):
+    """A few bent leaf cards round a stem. Instance this, not single leaves."""
+    r, vs, fs, uvs = random.Random(seed), [], [], []
+    for i in range(leaves):
+        M = T((0, 0, i * size * .35)) @ Rz(i * 2.4 + r.gauss(0, .2)) @ Rx(-r.uniform(.6, 1.15))
+        L, W = size * r.uniform(1.5, 2.1), size * r.uniform(.42, .55)
+        k = len(vs)
+        for j in range(4):
+            t = j / 3
+            for s in (-1, 1):
+                vs.append(tuple(M @ Vector((s * W, -.28 * L * t * t, L * t)))), uvs.append(((s + 1) / 2, t))
+        fs += [(k + j * 2, k + j * 2 + 1, k + j * 2 + 3, k + j * 2 + 2) for j in range(3)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(vs, [], fs)
+    lay = me.uv_layers.new(name="UVMap")
+    for lp in me.loops:
+        lay.data[lp.index].uv = uvs[lp.vertex_index]
+    me.materials.append(bpy.data.materials[material]), me.shade_smooth()
+    o = place(me, name, c)
+    o.hide_render = True
+    return o
+
+
+def needles(name, a, b):
+    """Alpha-cut fir branch: rows of needles along a rib, drawn in the shader on one card."""
+    m, nt = new_mat(name)
+    uv = nd(nt, "ShaderNodeSeparateXYZ", {0: nd(nt, "ShaderNodeUVMap").outputs[0]}).outputs
+    u, v = ma(nt, "MULTIPLY", ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", uv[0], .5)), 2), uv[1]
+    side = ma(nt, "FRACT", ma(nt, "MULTIPLY", v, 7))
+    wide = ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", 1.03, v), rng(nt, v, 0, .22, .35, 1)), ma(nt, "SUBTRACT", 1, ma(nt, "MULTIPLY", side, .42)))
+    comb = ma(nt, "LESS_THAN", ma(nt, "FRACT", ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", v, ma(nt, "MULTIPLY", u, .32)), 46)), .62)
+    inside = ma(nt, "MAXIMUM", ma(nt, "MULTIPLY", ma(nt, "LESS_THAN", u, wide), comb), ma(nt, "LESS_THAN", u, .035))
+    k = ma(nt, "ADD", ma(nt, "MULTIPLY", nd(nt, "ShaderNodeObjectInfo").outputs["Random"], .6), ma(nt, "MULTIPLY", u, .4))
+    col = mix(nt, k, a, b)
+    s = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": col, "Roughness": .6}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: .25, 1: s, 2: nd(nt, "ShaderNodeBsdfTranslucent", {0: col}).outputs[0]}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: inside, 1: nd(nt, "ShaderNodeBsdfTransparent").outputs[0], 2: s}).outputs[0]
+    nt.links.new(s, nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def fir(name, c, bark, needle, height=9.0, whorls=26, seed=0):
+    """A conifer of drooping cards round a trunk, hidden and ready to scatter as a forest."""
+    r, b = random.Random(seed), Build()
+    b.tube([(0, 0, -.3), (0, 0, height * .5), (0, 0, height * .97)], [height * .022, height * .013, .01], bark, 7)
+    uvs = [(0, 0)] * b.n
+    for i in range(whorls):
+        t = (i + r.random() * .5) / whorls
+        z, L = height * (.10 + .88 * t), height * .235 * (1 - t) ** .85 * r.uniform(.8, 1.12) + .12
+        for k in range(7 if t < .7 else 5):
+            M = T((0, 0, z)) @ Rz(k * math.tau / 7 + i * .9 + r.gauss(0, .2)) @ Rx(-r.uniform(.05, .22) + .30 * t)
+            for roll in (.35, -.5):
+                b.sheet(lambda u, v: ((v - .5) * L * .52, L * u, -.20 * L * u * u + .06 * L), 3, 1, needle, M @ Ry(roll))
+                uvs += [(j, i2 / 3) for i2 in range(4) for j in (0, 1)]
+    o = b.obj(name, c)
+    lay = o.data.uv_layers.new(name="UVMap")
+    for lp in o.data.loops:
+        lay.data[lp.index].uv = uvs[lp.vertex_index]
+    o.hide_render = True
+    return o
+
+
+def blades(name, c, material, n=9, h=.32, seed=0):
+    """One tuft of grass, for scattering."""
+    r, b = random.Random(seed), Build()
+    for i in range(n):
+        a, L, w, bend = r.random() * 6.28, h * r.uniform(.6, 1.2), .007, r.uniform(.1, .5)
+        d, s = Vector((math.cos(a), math.sin(a), 0)), Vector((-math.sin(a), math.cos(a), 0))
+        o = d * r.random() * .06
+        b.sheet(lambda u, v: o + d * bend * L * u * u + Vector((0, 0, L * u)) + s * (v - .5) * 2 * w * (1 - u * .95), 4, 1, material)
+    x = b.obj(name, c)
+    x.hide_render = True
+    return x
+
+
+def ground_points(o, count, seed=0, steep=.75, keep=None, size=(.7, 1.3)):
+    """Random points on a mesh for scatter(): skips slopes steeper than `steep`; keep(p) filters."""
+    r, me, out = random.Random(seed), o.data, []
+    area = np.empty(len(me.polygons))
+    me.polygons.foreach_get("area", area)
+    for i in np.random.default_rng(seed).choice(len(area), count, p=area / area.sum()):
+        f = me.polygons[int(i)]
+        if f.normal.z < steep:
+            continue
+        v = [me.vertices[k].co for k in f.vertices]
+        a, b = r.random(), r.random()
+        p = o.matrix_world @ (v[0].lerp(v[1], a).lerp(v[-1].lerp(v[2], a), b))
+        if keep is None or keep(p):
+            out.append((p, (0, 0, r.random() * 6.28), r.uniform(*size)))
+    return out
