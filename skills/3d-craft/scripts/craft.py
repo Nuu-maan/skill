@@ -718,3 +718,178 @@ def ground_points(o, count, seed=0, steep=.75, keep=None, size=(.7, 1.3)):
         if keep is None or keep(p):
             out.append((p, (0, 0, r.random() * 6.28), r.uniform(*size)))
     return out
+
+
+def water(name="water", tint=(.55, .78, .74), wave=1.5, bump=.22, rough=.035, speed=1.0):
+    """Refractive water. An optional "flow" vector attribute on the mesh carries ripples downstream; still water works without it."""
+    m, nt = new_mat(name)
+    t = ma(nt, "MULTIPLY", seconds(nt), speed)
+    P = nd(nt, "ShaderNodeNewGeometry").outputs["Position"]
+    flow = vm(nt, "ADD", nd(nt, "ShaderNodeAttribute", attribute_name="flow").outputs["Vector"], (.03, .05, 0))
+    period, hs = 3.0, []
+    for phase in (0, .5):                                 # two offset copies cross-fade so the flow never resets visibly
+        k = ma(nt, "FRACT", ma(nt, "ADD", ma(nt, "DIVIDE", t, period), phase))
+        q = vm(nt, "ADD", vm(nt, "SUBTRACT", P, scale(nt, flow, ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", k, .5), period))), (phase * 7, phase * 3, 0))
+        h = ma(nt, "ADD", tex(nt, vm(nt, "MULTIPLY", q, (1, .55, 1)), wave, 3, .5, .4), ma(nt, "MULTIPLY", tex(nt, q, wave * 4, 2), .22))
+        hs.append(ma(nt, "MULTIPLY", h, ma(nt, "SUBTRACT", 1, ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", ma(nt, "MULTIPLY", k, 2), 1)))))
+    n = nd(nt, "ShaderNodeBump", {"Strength": bump, "Distance": .12, "Height": ma(nt, "ADD", *hs)}).outputs[0]
+    b = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": (*tint, 1), "Roughness": rough, "IOR": 1.333, "Transmission Weight": 1, "Normal": n}).outputs[0]
+    clear = nd(nt, "ShaderNodeBsdfTransparent", {0: (*(min(1, c * 1.08) for c in tint), 1)}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: nd(nt, "ShaderNodeLightPath").outputs["Is Shadow Ray"], 1: b, 2: clear}).outputs[0]
+    nt.links.new(s, nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def set_flow(o, fn):
+    """fn(x, y) -> (vx, vy) in metres per second, stored as the flow map."""
+    d = [k for v in o.data.vertices for k in (*fn(v.co.x, v.co.y), 0)]
+    o.data.attributes.new("flow", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", d)
+
+
+def waterfall(c, top, drop, width=2.0, out=1.2, speed=5.0, spray=1.0, facing=0.0, name="waterfall"):
+    """Falling water: streaks that stretch and speed up as they drop, breaking into white, with spray at the foot. `facing` turns it about Z; 0 faces -Y."""
+    m, nt = new_mat(unused(name))
+    uv = nd(nt, "ShaderNodeSeparateXYZ", {0: nd(nt, "ShaderNodeUVMap").outputs[0]}).outputs
+    x = ma(nt, "MULTIPLY", uv[0], width)
+    fall = ma(nt, "SUBTRACT", ma(nt, "SQRT", ma(nt, "ADD", ma(nt, "MULTIPLY", uv[1], drop), .4)), ma(nt, "MULTIPLY", seconds(nt), speed / 2.2))
+    q = nd(nt, "ShaderNodeCombineXYZ", {0: x, 1: ma(nt, "MULTIPLY", fall, .55), 2: 0}).outputs[0]
+    n = ma(nt, "ADD", ma(nt, "MULTIPLY", tex(nt, vm(nt, "MULTIPLY", q, (3.2, 1, 1)), 1.6, 6, .62, .4), .6), ma(nt, "MULTIPLY", tex(nt, vm(nt, "MULTIPLY", q, (13, 1.6, 1)), 1.5, 4), .4))
+    ragged = ma(nt, "ADD", ma(nt, "MULTIPLY", ma(nt, "ABSOLUTE", ma(nt, "SUBTRACT", uv[0], .5)), 2), ma(nt, "MULTIPLY", ma(nt, "SUBTRACT", n, .5), 1.6))
+    body = ma(nt, "MULTIPLY", rng(nt, ragged, 1.0, .55), rng(nt, n, ma(nt, "ADD", .30, ma(nt, "MULTIPLY", uv[1], .10)), .56, .30, 1))
+    col = mix(nt, rng(nt, n, .40, .62), (.30, .42, .46), (.93, .96, .97))
+    s = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": col, "Roughness": .35, "Normal": nd(nt, "ShaderNodeBump", {"Strength": .6, "Distance": .15, "Height": n}).outputs[0]}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: .4, 1: s, 2: nd(nt, "ShaderNodeBsdfTranslucent", {0: col}).outputs[0]}).outputs[0]
+    s = nd(nt, "ShaderNodeMixShader", {0: body, 1: nd(nt, "ShaderNodeBsdfTransparent").outputs[0], 2: s}).outputs[0]
+    nt.links.new(s, nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    b, nu, nv = Build(), 40, 12
+
+    def f(u, v):
+        t = max(0, u * 1.12 - .12)
+        return (v - .5) * width * (1 + .35 * t), -out * math.sqrt(t) + (.12 - u) * 8 * (u < .12), -drop * t + .05 * math.sin(v * 9)
+    b.sheet(f, nu, nv, m.name)
+    o = b.obj(name, c, T(top) @ Rz(facing))
+    lay = o.data.uv_layers.new(name="UVMap")
+    for lp in o.data.loops:
+        lay.data[lp.index].uv = ((lp.vertex_index % (nv + 1)) / nv, max(0, lp.vertex_index // (nv + 1) / nu * 1.12 - .12))
+    if spray:
+        foot = o.matrix_world @ Vector((0, -out, -drop))
+        R = width * 1.5
+
+        def d(nt, P, t):
+            p = nd(nt, "ShaderNodeSeparateXYZ", {0: vm(nt, "SUBTRACT", P, foot)}).outputs
+            r = ma(nt, "DIVIDE", nd(nt, "ShaderNodeVectorMath", {0: nd(nt, "ShaderNodeCombineXYZ", {0: p[0], 1: p[1], 2: ma(nt, "MULTIPLY", p[2], 1.3)}).outputs[0]}, operation="LENGTH").outputs["Value"], R)
+            k = rng(nt, tex(nt, drift(nt, P, t, (0, -.5, 1.1)), 1.7 / width, 6, .6, .5), .34, .66)
+            return ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", rng(nt, r, 1, .05), k), .9 * spray)
+        volume(name + " spray", c, foot - Vector((R, R, .05)), foot + Vector((R, R, R)), d, (.96, .97, 1), .3)
+    return o
+
+
+def ocean(name, c, material, size=50, wind=9, scale=1.0, repeat=2, resolution=12, frames=240):
+    """Ocean wave spectrum (Phillips): real wave statistics from a wind speed in m/s. Foam is written to the "foam" attribute."""
+    o = place(bpy.data.meshes.new(name), name, c)
+    o.data.materials.append(bpy.data.materials[material])
+    m = o.modifiers.new("ocean", "OCEAN")
+    m.geometry_mode, m.repeat_x, m.repeat_y, m.spatial_size = "GENERATE", repeat, repeat, int(size)
+    m.viewport_resolution = m.resolution = resolution
+    m.wind_velocity, m.wave_scale, m.choppiness, m.wave_scale_min, m.wave_alignment = wind, scale, 1.2, .01, .3
+    m.use_foam, m.foam_layer_name, m.foam_coverage = True, "foam", .05
+    for f in (1, frames):
+        m.time = f / 24
+        m.keyframe_insert("time", frame=f)
+    linear(o)
+    return o
+
+
+def sea(name="sea", deep=(.010, .045, .055), shore=1.6):
+    """Material for ocean(): dark body, foam on the crests and, within `shore` metres, around whatever stands in the water."""
+    m, nt = new_mat(name)
+    P = nd(nt, "ShaderNodeNewGeometry").outputs["Position"]
+    foam = nd(nt, "ShaderNodeAttribute", attribute_name="foam").outputs["Fac"]
+    near = rng(nt, nd(nt, "ShaderNodeAmbientOcclusion", {"Distance": shore}).outputs["AO"], 1, .45)
+    lace = rng(nt, nd(nt, "ShaderNodeTexVoronoi", {"Vector": vm(nt, "ADD", P, scale(nt, nd(nt, "ShaderNodeTexNoise", {"Vector": P, "Scale": .9, "Detail": 3}).outputs[1], .9)), "Scale": 1.1}, feature="DISTANCE_TO_EDGE").outputs[0], .16, .0)
+    k = ma(nt, "MULTIPLY", rng(nt, foam, .02, .5), rng(nt, tex(nt, P, 2.2, 8, .75), .38, .62))
+    k = ma(nt, "MAXIMUM", k, ma(nt, "MULTIPLY", rng(nt, near, .02, .5), ma(nt, "MAXIMUM", lace, rng(nt, ma(nt, "ADD", near, tex(nt, P, 1.7, 6, .7)), .85, 1.15))))
+    n = nd(nt, "ShaderNodeBump", {"Strength": .25, "Distance": .05, "Height": tex(nt, P, 3, 6)}).outputs[0]
+    b = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": mix(nt, k, deep, (.75, .8, .8)), "Roughness": ma(nt, "ADD", .06, ma(nt, "MULTIPLY", k, .7)), "IOR": 1.333, "Normal": n})
+    nt.links.new(b.outputs[0], nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def wet(name, a=(.022, .023, .026), b=(.036, .037, .040), puddles=.45, pattern=None):
+    """Rain-soaked ground: flat mirror puddles with rings from the drops, the rest dark and glossy. Use it on level surfaces."""
+    m, nt = new_mat(name)
+    geo = nd(nt, "ShaderNodeNewGeometry")
+    P = geo.outputs["Position"]
+    grit = nd(nt, "ShaderNodeTexVoronoi", {"Vector": P, "Scale": 95}).outputs["Distance"]
+    fine, big = tex(nt, P, 38, 4, .7), tex(nt, vm(nt, "MULTIPLY", P, (.8, 1.5, 1)), .75, 5, .55, .4)
+    height = ma(nt, "ADD", ma(nt, "MULTIPLY", grit, -.55), ma(nt, "MULTIPLY", fine, .6))
+    col = mix(nt, rng(nt, tex(nt, P, 1.3, 6), .3, .7), a, b)
+    if pattern:
+        gap, shade = pattern(nt, P, geo)
+        col = mix(nt, gap, tuple(x * .25 for x in a), mix(nt, ma(nt, "MULTIPLY", shade, .6), col, tuple(x * .5 for x in a)))
+        height = ma(nt, "ADD", height, ma(nt, "MULTIPLY", gap, 1.6))
+    pool = rng(nt, big, .95 - puddles, 1.0 - puddles)
+    t, rings = seconds(nt), 0.0
+    for s, off in ((3.1, 0), (5.3, 4.7)):
+        v = nd(nt, "ShaderNodeTexVoronoi", {"Vector": vm(nt, "ADD", vm(nt, "MULTIPLY", P, (1, 1, 0)), (off, off * .6, 0)), "Scale": s, "Randomness": .9})
+        age = ma(nt, "FRACT", ma(nt, "ADD", nd(nt, "ShaderNodeSeparateColor", {0: v.outputs["Color"]}).outputs[0], ma(nt, "MULTIPLY", t, 1.1)))
+        d = ma(nt, "SUBTRACT", v.outputs["Distance"], ma(nt, "MULTIPLY", age, .42))
+        wave = ma(nt, "MULTIPLY", ma(nt, "SINE", ma(nt, "MULTIPLY", d, 75)), rng(nt, ma(nt, "ABSOLUTE", d), .11, 0))
+        rings = ma(nt, "ADD", rings, ma(nt, "MULTIPLY", ma(nt, "MULTIPLY", wave, .1 * s), ma(nt, "SUBTRACT", 1, age)))
+    dry = ma(nt, "SUBTRACT", 1, pool)
+    n1 = nd(nt, "ShaderNodeBump", {"Strength": ma(nt, "MULTIPLY", dry, .55), "Distance": .006, "Height": height}).outputs[0]
+    n2 = nd(nt, "ShaderNodeBump", {"Strength": ma(nt, "ADD", ma(nt, "MULTIPLY", pool, .3), .04), "Distance": .006, "Height": rings, "Normal": n1}).outputs[0]
+    bs = nd(nt, "ShaderNodeBsdfPrincipled", {"Base Color": mix(nt, pool, col, tuple(x * .35 for x in a)), "Roughness": ma(nt, "ADD", ma(nt, "MULTIPLY", dry, ma(nt, "ADD", .17, ma(nt, "MULTIPLY", fine, .22))), .035),
+                                             "IOR": 1.5, "Coat Weight": .7, "Coat Roughness": .05, "Normal": n2, "Coat Normal": n2})
+    nt.links.new(bs.outputs[0], nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def rain(c, lo, hi, count=4000, wind=(.09, .02), speed=7.0, length=.28, seed=0):
+    """Falling rain that catches nearby lamps, looping inside a box. Leave covered places out of the box."""
+    m, nt = new_mat(unused("rain"))
+    s = nd(nt, "ShaderNodeAddShader", {0: nd(nt, "ShaderNodeBsdfTranslucent", {0: (.9, .95, 1, 1)}).outputs[0], 1: nd(nt, "ShaderNodeEmission", {0: (.45, .62, 1, 1), 1: .05}).outputs[0]}).outputs[0]
+    nt.links.new(nd(nt, "ShaderNodeMixShader", {0: .3, 1: nd(nt, "ShaderNodeBsdfTransparent").outputs[0], 2: s}).outputs[0], nd(nt, "ShaderNodeOutputMaterial").inputs[0])
+    r, H = random.Random(seed), hi[2] - lo[2]
+    me = bpy.data.meshes.new("rain")
+    me.from_pydata([(r.uniform(lo[0], hi[0]), r.uniform(lo[1], hi[1]), r.uniform(0, H)) for _ in range(count)], [], [])
+    b = Build()
+    b.tube([(-wind[0] * length, -wind[1] * length, length), (0, 0, 0)], [.0008, .0016], m.name, 3)
+    drop = b.obj("raindrop", c)
+    drop.hide_render = True
+    o = place(me, "rain", c)
+    g = bpy.data.node_groups.new("rain", "GeometryNodeTree")
+    for way in ("INPUT", "OUTPUT"):
+        g.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+    gi, go = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
+    p = nd(g, "ShaderNodeSeparateXYZ", {0: nd(g, "GeometryNodeInputPosition").outputs[0]}).outputs
+    z = ma(g, "FLOORED_MODULO", ma(g, "SUBTRACT", p[2], ma(g, "MULTIPLY", nd(g, "GeometryNodeInputSceneTime").outputs["Seconds"], speed)), H)
+    down = ma(g, "SUBTRACT", H, z)
+    q = nd(g, "ShaderNodeCombineXYZ", {0: ma(g, "ADD", p[0], ma(g, "MULTIPLY", down, wind[0])), 1: ma(g, "ADD", p[1], ma(g, "MULTIPLY", down, wind[1])), 2: ma(g, "ADD", z, lo[2])}).outputs[0]
+    pts = nd(g, "GeometryNodeSetPosition", {"Geometry": gi.outputs[0], "Position": q}).outputs[0]
+    src = nd(g, "GeometryNodeObjectInfo", {"Object": drop, "As Instance": True}).outputs["Geometry"]
+    g.links.new(nd(g, "GeometryNodeInstanceOnPoints", {"Points": pts, "Instance": src, "Scale": (1, 1, 1)}).outputs[0], go.inputs[0])
+    o.modifiers.new("rain", "NODES").node_group = g
+    o.visible_shadow = False
+    return o
+
+
+def letters(text, c, material, M=Matrix(), size=.4, depth=.01, font=None):
+    """Words for signs, centred and facing -Y. `font` is a font file; other scripts need one that has them (a Japanese font for Japanese signs)."""
+    cu = bpy.data.curves.new(text, "FONT")
+    cu.body, cu.size, cu.extrude, cu.align_x, cu.align_y = text, size, depth, "CENTER", "CENTER"
+    if font:
+        cu.font = bpy.data.fonts.load(font, check_existing=True)
+    cu.materials.append(bpy.data.materials[material])
+    return place(cu, text, c, M @ Rx(math.pi / 2))
+
+
+def curves(o):
+    a = o.animation_data.action
+    return a.fcurves if hasattr(a, "fcurves") else a.layers[0].strips[0].channelbags[0].fcurves
+
+
+def linear(o):
+    for f in curves(o):
+        for k in f.keyframe_points:
+            k.interpolation = "LINEAR"
