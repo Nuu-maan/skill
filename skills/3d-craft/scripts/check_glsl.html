@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8"><title>Shader check</title>
+<style>body { font: 16px/1.5 system-ui; margin: 32px; background: #1a1716; color: #f1e9da } .bad { color: #ff8a7a; white-space: pre-wrap }</style>
+<h1>Shader check</h1><p>Compiles every GLSL block in the references, together with the shared helpers. Serve the skill folder with <code>python -m http.server</code>.</p><div id="out"></div>
+<script type="module">
+// The helpers every snippet may use. uNoise is a tiling 3D noise texture, 64 texels a side.
+const HELPERS = `#version 300 es
+precision highp float; precision highp sampler3D;
+uniform float uTime; uniform sampler3D uNoise;
+float n1(vec3 p){ return texture(uNoise, p * .25).r; }
+float sst(float x, float a, float b){ float t = clamp((x - a) / (b - a), 0., 1.); return t * t * (3. - 2. * t); }
+float hash1(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+`
+const gl = document.createElement('canvas').getContext('webgl2'), out = document.getElementById('out'), result = { ok: 0, bad: [] }
+const say = (t, bad) => { const p = document.createElement('p'); p.textContent = t; p.className = bad ? 'bad' : ''; out.append(p) }
+for (const f of ['shape', 'plants', 'materials', 'water', 'light', 'air', 'camera']) {
+  const text = await (await fetch(`../references/${f}.md`, { cache: 'no-store' })).text()
+  let before = ''                                         // later blocks in a file may call earlier ones
+  for (const [, code] of text.matchAll(/```glsl\r?\n([\s\S]*?)```/g)) {
+    const s = gl.createShader(gl.FRAGMENT_SHADER), name = code.match(/(\w+)\(/)[1]
+    gl.shaderSource(s, HELPERS + before + code + '\nout vec4 o; void main(){ o = vec4(n1(vec3(uTime))); }'), gl.compileShader(s)
+    if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) result.ok++, before += code
+    else { const log = gl.getShaderInfoLog(s); result.bad.push(`${f}: ${name}: ${log}`), say(`${f}: ${name}\n${log}`, true) }
+  }
+}
+say(result.bad.length ? `${result.bad.length} failed, ${result.ok} compiled` : `All ${result.ok} blocks compile`)
+window.result = result
+</script>
