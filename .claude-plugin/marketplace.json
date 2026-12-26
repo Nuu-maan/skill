@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "Agent Skills by nuu-maan.",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "plugins": [
     {
       "name": "qala",
       "source": "./",
-      "description": "Agent Skills collection. backend-hardening audits a backend or API for security vulnerabilities, stability bugs, and design flaws. database-design reviews schemas, indexes, queries and migrations, or designs a new schema from scratch. not-a-demo makes AI-built web apps look designed and behave like shipped software. floor-plan-to-house turns a floor plan into a furnished 3D house you can walk through. The review skills explain findings in plain language and fix them on request.",
-      "version": "1.4.0",
+      "description": "Agent Skills collection. backend-hardening audits a backend or API for security vulnerabilities, stability bugs, and design flaws. database-design reviews schemas, indexes, queries and migrations, or designs a new schema from scratch. not-a-demo makes AI-built web apps look designed and behave like shipped software. floor-plan-to-house turns a floor plan into a furnished 3D house you can walk through. 3d-craft makes better-looking 3D scenes in Blender and three.js. The review skills explain findings in plain language and fix them on request.",
+      "version": "1.5.0",
       "author": {
         "name": "nuu-maan",
         "url": "https://github.com/Nuu-maan"
@@ -40,6 +40,7 @@
         "ai-slop",
         "saas",
         "threejs",
+        "blender",
         "3d",
         "floor-plan",
         "architecture"
