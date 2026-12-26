@@ -211,3 +211,149 @@ def cobbles(nt, P, geo):
     e = nd(nt, "ShaderNodeTexVoronoi", {"Vector": v, "Scale": 2.6, "Randomness": .75}, feature="DISTANCE_TO_EDGE").outputs[0]
     c = nd(nt, "ShaderNodeTexVoronoi", {"Vector": v, "Scale": 2.6, "Randomness": .75}).outputs[1]
     return rng(nt, e, .01, .13), nd(nt, "ShaderNodeSeparateColor", {0: c}).outputs[0]
+
+
+IDX = [(i, j, k) for i in range(4) for j in range(4) for k in range(4) if 0 in (i, j, k) or 3 in (i, j, k)]
+NUM = {p: n for n, p in enumerate(IDX)}
+BOXF = []
+for ax in range(3):
+    for side in (0, 3):
+        for a in range(3):
+            for b in range(3):
+                q = []
+                for da, db in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = [0, 0, 0]
+                    p[ax], p[(ax + 1) % 3], p[(ax + 2) % 3] = side, a + da, b + db
+                    q.append(NUM[tuple(p)])
+                BOXF.append(tuple(q if side else q[::-1]))
+GRID = np.array(IDX)
+
+
+class Build:
+    """Collects parts into one mesh. self.M is the current transform."""
+
+    def __init__(self):
+        self.v, self.f, self.mi, self.names, self.n = [], [], [], [], 0
+        self.M = Matrix()
+
+    def add(self, verts, faces, material, M=Matrix()):
+        m = np.array(self.M @ M)
+        v = np.asarray(verts, float).reshape(-1, 3)
+        self.v.append(v @ m[:3, :3].T + m[:3, 3])
+        if material not in self.names:
+            self.names.append(material)
+        self.f += [tuple(i + self.n for i in q) for q in faces]
+        self.mi += [self.names.index(material)] * len(faces)
+        self.n += len(v)
+
+    def box(self, c, s, material, r=.03, M=Matrix()):
+        """Box with rounded edges."""
+        h = np.array(s, float) / 2
+        r = min(r, h.min() * .9)
+        ax = np.stack([-h, -h + r, h - r, h])
+        p = np.stack([ax[GRID[:, i], i] for i in range(3)], 1)
+        inner = np.clip(p, -h + r, h - r)
+        o = p - inner
+        o *= r / np.linalg.norm(o, axis=1, keepdims=True)
+        self.add(inner + o, BOXF, material, M @ T(c))
+
+    def lathe(self, prof, material, M=Matrix(), n=20, rib=0):
+        a = np.arange(n) * math.tau / n
+        k = 1 + rib * (np.arange(n) % 2 * 2 - 1)
+        v = [np.stack([r * np.cos(a) * k, r * np.sin(a) * k, np.full(n, z)], 1) for r, z in prof]
+        f = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(prof) - 1) for j in range(n)]
+        self.add(np.concatenate(v), f, material, M)
+
+    def ball(self, c, r, material, sq=1, n=14, M=Matrix()):
+        self.lathe([(max(1e-3, r * math.sin(t * math.pi / 8)), -r * sq * math.cos(t * math.pi / 8)) for t in range(9)], material, M @ T(c), n)
+
+    def tube(self, path, rad, material, n=8, M=Matrix()):
+        P = [Vector(p) for p in path]
+        R = rad if hasattr(rad, "__len__") else [rad] * len(P)
+        v, side = [], None
+        for i, p in enumerate(P):
+            d = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
+            if side is None:
+                side = d.orthogonal().normalized()
+            side = (side - d * side.dot(d)).normalized()
+            up = d.cross(side)
+            v += [p + (side * math.cos(a * math.tau / n) + up * math.sin(a * math.tau / n)) * R[i] for a in range(n)]
+        f = [(i * n + a, i * n + (a + 1) % n, (i + 1) * n + (a + 1) % n, (i + 1) * n + a) for i in range(len(P) - 1) for a in range(n)]
+        f += [tuple(range(n))[::-1], tuple(range(len(v) - n, len(v)))]
+        self.add([tuple(q) for q in v], f, material, M)
+
+    def sheet(self, fn, nu, nv, material, M=Matrix(), flip=False):
+        v = [fn(i / nu, j / nv) for i in range(nu + 1) for j in range(nv + 1)]
+        f = [(i * (nv + 1) + j, (i + 1) * (nv + 1) + j, (i + 1) * (nv + 1) + j + 1, i * (nv + 1) + j + 1) for i in range(nu) for j in range(nv)]
+        self.add(v, [q[::-1] for q in f] if flip else f, material, M)
+
+    def mesh(self, name):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(np.concatenate(self.v).tolist(), [], self.f)
+        for n in self.names:
+            me.materials.append(bpy.data.materials[n])
+        me.polygons.foreach_set("material_index", self.mi)
+        weight_normals(me)
+        return me
+
+    def obj(self, name, c, M=Matrix()):
+        return place(self.mesh(name), name, c, M)
+
+
+def weight_normals(me):
+    """Area-weighted normals: rounded edges shade smooth, flat faces stay flat."""
+    me.shade_smooth()
+    n, L = len(me.polygons), len(me.loops)
+    no, ar, tot, vi = np.empty(n * 3), np.empty(n), np.empty(n, int), np.empty(L, int)
+    me.polygons.foreach_get("normal", no)
+    me.polygons.foreach_get("area", ar)
+    me.polygons.foreach_get("loop_total", tot)
+    me.loops.foreach_get("vertex_index", vi)
+    w = np.repeat(no.reshape(-1, 3) * ar[:, None], tot, 0)
+    acc = np.zeros((len(me.vertices), 3))
+    np.add.at(acc, vi, w)
+    acc /= np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-12)
+    me.normals_split_custom_set_from_vertices(acc.tolist())
+
+
+def place(me, name, coll, M=Matrix()):
+    o = bpy.data.objects.new(name, me)
+    o.matrix_world = M
+    coll.objects.link(o)
+    return o
+
+
+def scatter_group(name, source, sway=0.0):
+    """Instance `source` on points using their rot/size attributes. sway adds a travelling wind field."""
+    g = bpy.data.node_groups.get(name)
+    if g:
+        bpy.data.node_groups.remove(g)
+    g = bpy.data.node_groups.new(name, "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    gi, go = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
+    rot = nd(g, "GeometryNodeInputNamedAttribute", {"Name": "rot"}, data_type="FLOAT_VECTOR").outputs[0]
+    size = nd(g, "GeometryNodeInputNamedAttribute", {"Name": "size"}, data_type="FLOAT").outputs[0]
+    pts = nd(g, "GeometryNodeMeshToPoints", {0: gi.outputs[0]}).outputs[0]
+    if sway:
+        t = g.nodes.new("GeometryNodeInputSceneTime").outputs["Seconds"]
+        pos = g.nodes.new("GeometryNodeInputPosition").outputs[0]
+        drift = nd(g, "ShaderNodeCombineXYZ", {0: ma(g, "MULTIPLY", t, -1.7), 1: ma(g, "MULTIPLY", t, .5)}).outputs[0]
+        gust = nd(g, "ShaderNodeTexNoise", {"Vector": vm(g, "ADD", pos, drift), "Scale": .45, "Detail": 3}).outputs[1]
+        rot = vm(g, "ADD", rot, scale(g, vm(g, "SUBTRACT", gust, (.5, .5, .5)), sway * 4))
+    inst = nd(g, "GeometryNodeInstanceOnPoints", {
+        "Points": pts, "Instance": nd(g, "GeometryNodeObjectInfo", {0: source}).outputs["Geometry"],
+        "Rotation": nd(g, "FunctionNodeEulerToRotation", {0: rot}).outputs[0], "Scale": size})
+    g.links.new(inst.outputs[0], go.inputs[0])
+    return g
+
+
+def scatter(name, points, group, coll, M=Matrix()):
+    """points: list of (location, euler, size)."""
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(p[0]) for p in points], [], [])
+    me.attributes.new("rot", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", [c for p in points for c in p[1]])
+    me.attributes.new("size", "FLOAT", "POINT").data.foreach_set("value", [p[2] for p in points])
+    o = place(me, name, coll, M)
+    o.modifiers.new("scatter", "NODES").node_group = group
+    return o
